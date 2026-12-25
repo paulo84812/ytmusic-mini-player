@@ -12,11 +12,12 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 
 ## Install
 
-1. Download or clone this repository.
+1. Download the zip from the [latest release](https://github.com/paulo84812/ytmusic-mini-player/releases/latest) and extract it to a folder you will keep, or clone this repository.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose this folder.
 4. Pin the extension from the puzzle-piece menu.
-5. For the floating player (Windows only), double-click `companion/install.cmd` once.
+5. For the floating player (Windows only), double-click `companion/install.cmd` once. Windows may warn about it because it is not signed.
+6. Refresh YouTube Music if it was already open.
 
 ## Floating player
 
