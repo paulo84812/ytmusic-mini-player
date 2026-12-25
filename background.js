@@ -66,26 +66,40 @@ const PAGE_BUTTONS = ['next', 'previous', 'shuffle', 'repeat', 'like'];
  */
 async function logButton(tabId, action) {
   const describe = () => {
-    const bar = document.querySelector('ytmusic-player-bar');
-    const buttons = [...(bar?.querySelectorAll('button, [role="button"]') ?? [])].map((el) => {
-      const host = el.closest('yt-icon-button, yt-button-shape, like-button-view-model') ?? el;
-      return [
-        el.checkVisibility({ visibilityProperty: true }) ? 'visible' : 'hidden',
-        el.getAttribute('aria-label') || el.title,
-        `pressed=${el.getAttribute('aria-pressed')}`,
-        `${host.localName}#${host.id}.${String(host.className).split(' ')[0]}`,
-      ].join(' ');
+    const wanted = /^(next|previous|turn|shuffle|repeat|like|unlike|remove like|play|pause)\b/i;
+    const deep = (node) =>
+      [...node.querySelectorAll('*')].flatMap((el) => [
+        ...(el.matches('button, [role="button"], [aria-pressed]') ? [el] : []),
+        ...(el.shadowRoot ? deep(el.shadowRoot) : []),
+      ]);
+    const path = (el) => {
+      const names = [];
+      for (let e = el; e && names.length < 7; e = e.parentNode ?? e.host) {
+        if (e.localName) names.push(e.localName + (e.id ? `#${e.id}` : ''));
+        else if (e.host) names.push('SHADOW');
+      }
+      return names.join('<');
+    };
+    // Visible ones first, from the bottom up: that is where the player sits.
+    const order = (el) =>
+      (el.checkVisibility({ visibilityProperty: true }) ? 1e6 : 0) + el.getBoundingClientRect().y;
+    const all = deep(document).sort((a, b) => order(b) - order(a));
+    const buttons = all.flatMap((el) => {
+      const label = (el.getAttribute('aria-label') || el.title || el.textContent).trim();
+      // Leave out "Play <song>" and the like: only the player's own controls.
+      if (!wanted.test(label) || /^(play|pause) ./i.test(label)) return [];
+      const { x, y } = el.getBoundingClientRect();
+      const shown = el.checkVisibility({ visibilityProperty: true }) ? 'visible' : 'hidden';
+      return [`${shown} "${label.slice(0, 40)}" pressed=${el.getAttribute('aria-pressed')} ` +
+        `at ${Math.round(x)},${Math.round(y)} ${path(el)}`];
     });
     return {
       page: document.visibilityState,
-      bar: Boolean(bar),
+      bar: Boolean(document.querySelector('ytmusic-player-bar')),
       title: navigator.mediaSession?.metadata?.title,
-      repeat: bar?.getAttribute('repeat-mode'),
-      like: bar?.querySelector('ytmusic-like-button-renderer')?.getAttribute('like-status'),
-      buttons,
+      buttons: buttons.slice(0, 40),
     };
-  };
-  const look = async () => {
+  };  const look = async () => {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId }, world: 'MAIN', func: describe,
     });

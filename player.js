@@ -29,43 +29,75 @@ function ytmPageControl(action, value) {
     document.querySelector('ytmusic-player video') ??
     videos.find((v) => isPlaying(v) && !v.muted) ??
     videos[0];
-  const bar = document.querySelector('ytmusic-player-bar');
-  const meta = navigator.mediaSession?.metadata;
 
-  // The page can hold several copies of a button (old and new layouts, a
-  // collapsed menu), where only the visible one works. Labels are the surest
-  // sign; class names cover pages in other languages.
+  // Labels are the surest sign of what a button does; class names cover the old
+  // layout in other languages.
   const BUTTONS = {
-    next: ['.next-button', /^next/i],
-    previous: ['.previous-button', /^previous/i],
-    shuffle: ['.shuffle', /shuffle/i],
-    repeat: ['.repeat', /repeat/i],
-    like: ['#button-shape-like, .like, like-button-view-model', /^like/i],
+    next: ['.next-button', /^next\b/i],
+    previous: ['.previous-button', /^previous\b/i],
+    shuffle: ['.shuffle', /^(turn (on|off) )?shuffle\b/i],
+    repeat: ['.repeat', /^(turn (on|off) )?repeat\b/i],
+    like: ['#button-shape-like, .like, like-button-view-model', /^(like|unlike|remove like)\b/i],
   };
+  const labelOf = (el) => (el.getAttribute('aria-label') || el.title || el.textContent).trim();
+  const isVisible = (el) => el.checkVisibility({ visibilityProperty: true });
+  /** All buttons under a node, including those inside open shadow roots. */
+  const buttonsIn = (node) =>
+    [...node.querySelectorAll('*')].flatMap((el) => [
+      ...(el.matches('button, [role="button"], [aria-pressed]') ? [el] : []),
+      ...(el.shadowRoot ? buttonsIn(el.shadowRoot) : []),
+    ]);
+  /**
+   * The newer layout has no <ytmusic-player-bar>. Its control row is the box
+   * around the repeat button that also holds next and previous (carousels have
+   * those too, but no repeat), widened to take in the like button beside it.
+   */
+  const findControlRow = () => {
+    const has = (buttons, name) => buttons.some((el) => BUTTONS[name][1].test(labelOf(el)));
+    const repeats = buttonsIn(document).filter((el) => BUTTONS.repeat[1].test(labelOf(el)));
+    repeats.sort((a, b) => isVisible(b) - isVisible(a));
+    for (const repeat of repeats) {
+      let row = null;
+      for (let el = repeat.parentNode; el; el = el.parentNode ?? el.host) {
+        if (el === document.body || el.getBoundingClientRect?.().height > 200) break;
+        const buttons = buttonsIn(el);
+        if (!has(buttons, 'next') || !has(buttons, 'previous')) continue;
+        row = row ?? el;
+        if (has(buttons, 'like')) return el;
+      }
+      if (row) return row;
+    }
+    return null;
+  };
+  const bar = document.querySelector('ytmusic-player-bar') ?? findControlRow();  const meta = navigator.mediaSession?.metadata;
+
+  // The page can hold several copies of a button (a collapsed menu, another
+  // layout), where only the visible one works.
+  const barButtons = bar ? buttonsIn(bar) : [];
   const findButton = (name) => {
     const [selector, label] = BUTTONS[name];
     const inner = (el) =>
       el.matches('button') ? el : el.querySelector('button, [role="button"]') ?? el;
     const byClass = [...(bar?.querySelectorAll(selector) ?? [])].map(inner);
-    const byLabel = [...(bar?.querySelectorAll('button, [role="button"]') ?? [])]
-      .filter((el) => label.test(el.getAttribute('aria-label') || el.title || ''));
+    const byLabel = barButtons.filter((el) => label.test(labelOf(el)));
     const found = [...byLabel, ...byClass];
     return (
-      found.find((el) => el.checkVisibility({ visibilityProperty: true })) ??
+      found.find(isVisible) ??
       byClass.find((el) => byLabel.includes(el)) ?? // all hidden in a narrow window
       found[0]
     );
-  };
-  /** true or false from the button itself, or undefined if it doesn't say. */
+  };  /** true or false from the button itself, or undefined if it doesn't say. */
   const isPressed = (name) => {
     const pressed = findButton(name)?.getAttribute('aria-pressed');
     return pressed ? pressed === 'true' : undefined;
   };
   const getRepeat = () => {
-    const label = findButton('repeat')?.getAttribute('aria-label') ?? '';
-    const mode = label.match(/\b(off|all|one)\b/i)?.[1].toLowerCase();
+    const known = bar?.getAttribute?.('repeat-mode'); // old layout
+    if (known) return known;
+    const button = findButton('repeat');
+    const mode = button && labelOf(button).match(/\b(off|all|one)\b/i)?.[1].toLowerCase();
     if (mode) return { off: 'NONE', all: 'ALL', one: 'ONE' }[mode];
-    return bar?.getAttribute('repeat-mode') || (isPressed('repeat') ? 'ALL' : 'NONE');
+    return isPressed('repeat') ? 'ALL' : 'NONE';
   };
   const isPaused = () =>
     video
