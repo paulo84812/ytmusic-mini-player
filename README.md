@@ -2,6 +2,7 @@
 
 A personal Chrome extension that controls YouTube Music from the toolbar or keyboard, without switching tabs.
 
+- Floating player that stays on top of other windows, including most games
 - Album art, title and artist of the current song
 - Play/pause, previous, next, seek and volume
 - Like, shuffle and repeat
@@ -15,6 +16,12 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose this folder.
 4. Pin the extension from the puzzle-piece menu.
+
+## Floating player
+
+Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. Drag it anywhere and resize it from the edges. It closes if you close or refresh the YouTube Music tab.
+
+For games, set the display mode to **Borderless** or **Windowed**. Exclusive fullscreen draws over every other window, including this one.
 
 ## Shortcuts
 
@@ -33,6 +40,6 @@ The extension can only access `music.youtube.com`. It collects and stores nothin
 
 ## If something stops working
 
-The extension relies on YouTube Music's page structure, which can change. Everything that touches the page is in `ytmPageControl` in `player.js`.
+The extension relies on YouTube Music's page structure, which can change. Everything that touches the page is in `ytmPageControl` in `player.js`; the floating player is in `miniplayer.js`.
 
 This is an unofficial project, not affiliated with YouTube or Google.

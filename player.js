@@ -1,6 +1,7 @@
-// Shared by the popup and the background service worker.
+// Shared by the popup, the background service worker and the page itself.
 
-const YTM_URL = 'https://music.youtube.com/';
+// var, because this file can be injected into the same page more than once.
+var YTM_URL = 'https://music.youtube.com/';
 
 /**
  * Runs inside the YouTube Music page (MAIN world), so it must be fully
@@ -75,6 +76,15 @@ function ytmPageControl(action, value) {
 async function findYtmTab() {
   const tabs = await chrome.tabs.query({ url: `${YTM_URL}*` });
   return tabs.find((t) => t.audible) ?? tabs[0] ?? null;
+}
+
+/** Adds the floating player to a tab that was open before the extension was. */
+function injectMiniPlayer(tabId) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    files: ['player.js', 'miniplayer.js'],
+  });
 }
 
 /** Runs an action in the tab and resolves to the player state (or null). */

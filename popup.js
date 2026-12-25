@@ -19,7 +19,7 @@
     $('player').hidden = true;
     $('empty').hidden = false;
     $('message').textContent = tab
-      ? 'Nothing is playing. Pick a song in YouTube Music.'
+      ? 'Nothing is playing, or the tab is asleep. Open it and pick a song.'
       : 'YouTube Music is not open.';
     $('launch').textContent = tab ? 'Go to tab' : 'Open YouTube Music';
   }
@@ -62,7 +62,10 @@
   async function run(action, value) {
     try {
       tab = await findYtmTab();
-      render(tab ? await controlTab(tab.id, action, value) : null);
+      if (!tab) return renderEmpty();
+      // A sleeping tab never answers, so don't wait for it forever.
+      const timeout = new Promise((_, reject) => setTimeout(reject, 2000));
+      render(await Promise.race([controlTab(tab.id, action, value), timeout]));
     } catch {
       renderEmpty(); // tab is closed, still loading, or showing an error page
     }
@@ -83,6 +86,19 @@
       await run(button.dataset.action);
       setTimeout(run, 300); // the page applies most actions asynchronously
     });
+  });
+
+  $('float').addEventListener('click', async () => {
+    try {
+      await injectMiniPlayer(tab.id);
+      const [{ result: opened }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: () => window.ytmMiniPlayer.open().then(() => true, () => false),
+      });
+      if (opened) return window.close();
+    } catch {}
+    goToTab(); // Chrome wants a click in the page: show its button instead
   });
 
   $('open').addEventListener('click', goToTab);
