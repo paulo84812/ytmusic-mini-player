@@ -659,7 +659,8 @@ class PlayerWindow : Window
     const double TallVolume = 1.45; // from this height, relative to the width, tall has a volume bar
 
     /// <summary>Tall: like Spotify's mini player. Wide: cover on the left with
-    /// everything beside it. Small: controls replace the artist on hover.</summary>
+    /// everything beside it. Card: for narrow windows, with the seek bar and
+    /// buttons below the cover and title. Small: controls replace the artist on hover.</summary>
     void Arrange()
     {
         double w = root.ActualWidth, h = root.ActualHeight;
@@ -673,7 +674,9 @@ class PlayerWindow : Window
 
         bool tall = h >= 260 && h >= w * 0.95;
         bool roomy = tall || h >= 150;
-        int newLayout = tall ? (h >= w * TallVolume ? 3 : 2) : roomy ? 1 : 0;
+        // Wide only if all five buttons fit beside the cover.
+        bool wide = w - WideCover(w, h) - 44 >= 168;
+        int newLayout = tall ? (h >= w * TallVolume ? 3 : 2) : !roomy ? 0 : wide ? 1 : 4;
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
             var parts = new List<FrameworkElement>();
@@ -693,7 +696,8 @@ class PlayerWindow : Window
         artist.TextAlignment = title.TextAlignment = TextAlignment.Left;
 
         if (tall) ArrangeTall(w, h);
-        else if (roomy) ArrangeWide(w, h);
+        else if (roomy && wide) ArrangeWide(w, h);
+        else if (roomy) ArrangeCard(w, h, hover);
         else ArrangeSmall(w, h, hover);
         seek.InvalidateVisual();
     }
@@ -726,10 +730,12 @@ class PlayerWindow : Window
         gear.Place(w - 60, 8, 24);
     }
 
+    static double WideCover(double w, double h) { return Math.Min(h - 28, w * 0.42); }
+
     void ArrangeWide(double w, double h)
     {
         double pad = 14;
-        double side = Math.Min(h - 2 * pad, w * 0.42);
+        double side = WideCover(w, h);
         PlaceCover(pad, (h - side) / 2, side, side, 10);
         double x = pad + side + 16, inner = w - x - pad;
         double k = Math.Max(0.8, Math.Min(1.4, Math.Min(inner / 230, h / 170)));
@@ -745,12 +751,38 @@ class PlayerWindow : Window
         gear.Place(w - 48, 3, 20);
     }
 
+    void ArrangeCard(double w, double h, bool hover)
+    {
+        double pad = 14, inner = w - 2 * pad;
+        double k = Math.Max(0.85, Math.Min(1.4, Math.Min(w / 270, h / 180)));
+        double side = Math.Min(inner * 0.4, h - 2 * pad - 90 * k);
+        double y = (h - side - 90 * k) / 2;
+        PlaceCover(pad, y, side, side, 8);
+
+        double x = pad + side + 12, width = w - pad - x;
+        bool likeBelow = side >= 76 * k; // leaves the title the whole width
+        double top = y + (side - (likeBelow ? 76 : 42) * k) / 2;
+        bool underButtons = hover && top < 24; // the settings and close buttons
+        PlaceText(title, x, top, width - (likeBelow ? (underButtons ? 34 : 0) : 36 * k), 16 * k);
+        PlaceText(artist, x, top + 23 * k, width - (likeBelow ? 0 : 36 * k), 13 * k);
+        if (likeBelow) like.Place(x - 6 * k, top + 45 * k, 32 * k);
+        else like.Place(w - pad - 32 * k, top + 8 * k, 32 * k);
+
+        y += side + 10 * k;
+        PlaceSeek(pad, y, inner, k);
+        PlaceButtons(pad, y + 36 * k, inner, k, true);
+        Ui.Show(volume, false);
+        Ui.Show(speaker, false);
+        close.Place(w - 26, 3, 20);
+        gear.Place(w - 48, 3, 20);
+    }
+
     void ArrangeSmall(double w, double h, bool hover)
     {
         double side = Math.Min(h, w * 0.4);
         PlaceCover(0, 0, side, h, 0);
         double x = side + 14, inner = w - x - 12;
-        double k = Math.Max(0.9, Math.Min(1.4, h / 84));
+        double k = Math.Max(0.9, Math.Min(1.4, Math.Min(h / 84, inner / 92))); // three buttons must fit
         bool controls = (hover || paused) && inner > 90;
         double top = (h - 54 * k) / 2 - 2;
         PlaceText(title, x, top, inner - (hover ? 40 : 0), 14 * k);
@@ -801,6 +833,7 @@ class PlayerWindow : Window
 
     void PlaceButtons(double x, double y, double width, double k, bool visible)
     {
+        k = Math.Min(k, width / 200); // never let them overlap
         double small = 34 * k, big = 44 * k;
         var all = new[] { shuffle, previous, toggle, next, repeat };
         double gap = Math.Min(18 * k, (width - 4 * small - big) / 4);
