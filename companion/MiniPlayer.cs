@@ -688,7 +688,7 @@ class PlayerWindow : Window
     // ---- Layout -------------------------------------------------------------
 
     /// <summary>Tall: like Spotify's mini player. Wide: cover on the left with
-    /// everything beside it. Card: for narrow windows, with the seek bar and
+    /// everything beside it. Card: for about square windows, with the seek bar and
     /// buttons below the cover and title. Small: a strip with small buttons.</summary>
     void Arrange()
     {
@@ -701,13 +701,11 @@ class PlayerWindow : Window
         Ui.Show(close, hover);
         Ui.Show(gear, hover);
 
-        // Narrow windows switch to tall when about square; big ones sooner, as
-        // their cover would leave much empty space beside the controls.
-        double square = 0.95 - 0.25 * Math.Max(0, Math.Min(1, (w - 300) / 200));
-        bool tall = h >= 260 && h >= w * square;
+        // Each layout gets the shapes that it can fill without big gaps.
+        bool tall = h >= Math.Max(w * 1.22, w * 0.7 + 146);
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
-        bool wide = w - WideCover(w, h) - 44 >= 168;
+        bool wide = h <= w * 0.6 && w - WideCover(w, h) - 44 >= 168;
         int newLayout = tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h);
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
@@ -737,7 +735,7 @@ class PlayerWindow : Window
 
     void ArrangeTall(double w, double h)
     {
-        double k = Math.Max(0.85, Math.Min(2.4, Math.Min(w / 320, h / 480)));
+        double k = Math.Max(Math.Max(0.85, w / 480), Math.Min(w / 300, (h - w) / 172));
         double pad = 16 * k;
         double below = (24 + 20 + 14 + 18 + 18 + 48 + 30) * k;
         double side = Math.Max(40, Math.Min(w - 2 * pad, h - below - 2 * pad));
@@ -759,7 +757,7 @@ class PlayerWindow : Window
         gear.Place(w - 60, 8, 24);
     }
 
-    static double WideCover(double w, double h) { return Math.Min(h - 28, w * 0.42); }
+    static double WideCover(double w, double h) { return Math.Min(h - 28, w * 0.5); }
 
     void ArrangeWide(double w, double h)
     {
@@ -781,14 +779,15 @@ class PlayerWindow : Window
 
     void ArrangeCard(double w, double h, bool hover)
     {
-        double pad = 14, inner = w - 2 * pad;
-        double k = Math.Max(0.75, Math.Min(1.4, Math.Min(w / 270, h / 205)));
+        double pad = Math.Max(14, Math.Min(w, h) * 0.035), inner = w - 2 * pad, tallest = h - 1.4 * pad;
+        // Controls as big as fits below a cover of at least a third of the width.
+        double k = Math.Max(0.75, Math.Min(2.2, Math.Min(w / 250, (tallest - inner * 0.34) / 114)));
         double below = 114 * k;
-        double side = Math.Min(inner * 0.4, h - 20 - below);
+        double side = Math.Min(tallest - below, Math.Min(inner * 0.55, Math.Max(inner * 0.4, inner - 142)));
         double y = (h - side - below) / 2;
         PlaceCover(pad, y, side, side, 8);
 
-        double x = pad + side + 12, width = w - pad - x;
+        double x = pad + side + 12 * Math.Max(1, k), width = w - pad - x;
         bool likeBelow = side >= 76 * k; // leaves the title the whole width
         double top = y + (side - (likeBelow ? 76 : 42) * k) / 2;
         bool underButtons = hover && top < 24; // the settings and close buttons
@@ -843,17 +842,25 @@ class PlayerWindow : Window
         repeat.Place(left + 2 * (size + gap), y, size);
         foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, true);
 
-        // The volume bar has its own spot when stacked, else it replaces the
-        // artist while the mouse is here.
-        bool showVolume = room >= 54 && (hover || kind == Small.Stacked);
-        double middle = kind == Small.Stacked ? y + size / 2 : line + 9 * k;
-        Ui.Place(speaker, x, middle - 6, 12, 12);
-        Ui.Place(volume, x + 18, middle - 10, Math.Max(0, Math.Min(110, room - 18)), 20);
+        // The volume bar has its own spot when stacked or when there is much room
+        // beside the text, else it replaces the artist while the mouse is here.
+        double volumeX = x, volumeWidth = room, textWidth = room;
+        bool between = kind == Small.Beside && room >= 196;
+        if (between)
+        {
+            volumeWidth = Math.Max(86, room * 0.42);
+            textWidth = room - volumeWidth - 14;
+            volumeX = x + textWidth + 14;
+        }
+        bool showVolume = room >= 54 && (hover || between || kind == Small.Stacked);
+        double middle = kind == Small.Stacked || between ? y + size / 2 : line + 9 * k;
+        Ui.Place(speaker, volumeX, middle - 6, 12, 12);
+        Ui.Place(volume, volumeX + 18, middle - 10, Math.Max(0, volumeWidth - 18), 20);
         Ui.Show(volume, showVolume);
         Ui.Show(speaker, showVolume);
-        PlaceText(title, x, top, kind == Small.Beside ? room : inner - (hover ? 40 : 0), 14 * k);
-        PlaceText(artist, x, line, kind == Small.Stacked ? inner : room, 12.5 * k);
-        Ui.Show(artist, kind == Small.Stacked || !showVolume);
+        PlaceText(title, x, top, kind == Small.Beside ? textWidth : inner - (hover ? 40 : 0), 14 * k);
+        PlaceText(artist, x, line, kind == Small.Stacked ? inner : textWidth, 12.5 * k);
+        Ui.Show(artist, kind == Small.Stacked || between || !showVolume);
         Ui.Place(seek, side, h - 12, w - side, 12);
         close.Place(w - 24, 3, 20);
         gear.Place(w - 46, 3, 20);
@@ -896,7 +903,7 @@ class PlayerWindow : Window
         k = Math.Min(k, width / 200); // never let them overlap
         double small = 34 * k, big = 44 * k;
         var all = new[] { shuffle, previous, toggle, next, repeat };
-        double gap = Math.Min(18 * k, (width - 4 * small - big) / 4);
+        double gap = Math.Min(30 * k, (width - 4 * small - big) / 4);
         double left = x + (width - 4 * small - big - 4 * gap) / 2;
         foreach (var button in all)
         {
@@ -1096,8 +1103,8 @@ class PlayerWindow : Window
     /// shrinks: making one side much smaller takes the other along.</summary>
     static Size Limit(double w, double h)
     {
-        h = Math.Min(h, w * 1.75);
-        w = Math.Min(w, Math.Max(520, h * 2.6));
+        h = Math.Min(h, w + 172 * Math.Max(0.85, w / 300) + 8);
+        w = Math.Min(w, Math.Max(440, h * 2.3));
         return new Size(w, h);
     }
 
