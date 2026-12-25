@@ -3,7 +3,12 @@
 // Chrome only allows that window to open from a click inside the page.
 
 (() => {
-  if (window.ytmMiniPlayer || !window.documentPictureInPicture) return;
+  const VERSION = '1.3.0'; // keep equal to manifest.json
+  if (!window.documentPictureInPicture) return;
+  if (window.ytmMiniPlayer?.version === VERSION) return;
+  // An older copy is still in this page (the extension was just updated).
+  document.querySelector('#ytm-mini-launcher')?.remove();
+  documentPictureInPicture.window?.close();
 
   const ICONS = {
     float: 'M19 7h-8v6h8zm2-4H3a2 2 0 0 0-2 2v14c0 1.100.9 2 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18z',
@@ -104,7 +109,7 @@
 
     function render(state) {
       title.textContent = title.title = state?.title ?? 'Nothing is playing';
-      artist.textContent = state ? state.artist : 'Press play to start';
+      artist.textContent = state ? state.artist : emptyHint();
       if (!state) return;
       if (state.artwork && art.src !== state.artwork) art.src = state.artwork;
       const label = state.paused ? 'Play' : 'Pause';
@@ -121,12 +126,29 @@
       time.textContent = `${clock(state.time)} / ${clock(state.duration)}`;
       if (!volume.matches(':active')) volume.value = state.volume;
     }
+    function emptyHint() {
+      const has = (selector) => document.querySelectorAll(selector).length;
+      return has('video') || has('#movie_player')
+        ? 'Press play to start'
+        : `Player not found (bar: ${has('ytmusic-player-bar')})`;
+    }
     function refresh() {
-      render(ytmPageControl('state'));
+      try {
+        render(ytmPageControl('state'));
+      } catch (err) {
+        artist.textContent = `Error: ${err.message}`;
+      }
     }
 
     refresh();
     pip.setInterval(refresh, 1000);
+    // Media events don't bubble but can be captured. They keep the player in
+    // step even when Chrome slows down timers for a hidden page.
+    const events = ['play', 'pause', 'timeupdate', 'loadedmetadata', 'volumechange'];
+    events.forEach((name) => document.addEventListener(name, refresh, true));
+    pip.addEventListener('pagehide', () => {
+      events.forEach((name) => document.removeEventListener(name, refresh, true));
+    });
   }
 
   async function open() {
@@ -154,5 +176,5 @@
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
   document.body.append(launcher);
 
-  window.ytmMiniPlayer = { open };
+  window.ytmMiniPlayer = { open, version: VERSION };
 })();
