@@ -1,0 +1,89 @@
+// Shared by the popup and the background service worker.
+
+const YTM_URL = 'https://music.youtube.com/';
+
+/**
+ * Runs inside the YouTube Music page (MAIN world), so it must be fully
+ * self-contained. Performs an optional action and returns the player state,
+ * or null if nothing is loaded in the player.
+ */
+function ytmPageControl(action, value) {
+  const api = document.querySelector('#movie_player');
+  const bar = document.querySelector('ytmusic-player-bar');
+  const video = document.querySelector('video');
+  if (!api?.getPlayerState || !bar || !video) return null;
+
+  const click = (selector) => {
+    const el = bar.querySelector(selector);
+    (el?.querySelector('button') ?? el)?.click();
+  };
+
+  switch (action) {
+    case 'toggle':
+      if (video.paused) api.playVideo();
+      else api.pauseVideo();
+      break;
+    case 'next':
+      click('.next-button');
+      break;
+    case 'previous':
+      click('.previous-button');
+      break;
+    case 'shuffle':
+      click('.shuffle');
+      break;
+    case 'repeat':
+      click('.repeat');
+      break;
+    case 'like':
+      click('#button-shape-like');
+      break;
+    case 'seek':
+      api.seekTo(value, true);
+      break;
+    case 'volume': {
+      if (value > 0) api.unMute();
+      api.setVolume(value);
+      const slider = bar.querySelector('#volume-slider');
+      if (slider) slider.value = value; // keep the page's own slider in step
+      break;
+    }
+  }
+
+  const meta = navigator.mediaSession?.metadata;
+  const title =
+    meta?.title || bar.querySelector('.title')?.textContent?.trim() || '';
+  if (!title) return null;
+
+  return {
+    title,
+    artist: meta?.artist || '',
+    artwork: meta?.artwork?.at(-1)?.src || '',
+    paused: video.paused,
+    time: api.getCurrentTime() || 0,
+    duration: api.getDuration() || 0,
+    volume: api.isMuted() ? 0 : api.getVolume(),
+    liked:
+      bar
+        .querySelector('ytmusic-like-button-renderer')
+        ?.getAttribute('like-status') === 'LIKE',
+    repeat: bar.getAttribute('repeat-mode') || 'NONE', // NONE | ALL | ONE
+  };
+}
+
+/** The YouTube Music tab to control, preferring one that is making sound. */
+async function findYtmTab() {
+  const tabs = await chrome.tabs.query({ url: `${YTM_URL}*` });
+  return tabs.find((t) => t.audible) ?? tabs[0] ?? null;
+}
+
+/** Runs an action in the tab and resolves to the player state (or null). */
+async function controlTab(tabId, action = 'state', value = null) {
+  const [injection] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: ytmPageControl,
+    args: [action, value],
+  });
+  return injection?.result ?? null;
+}

@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "YT Music Mini Player",
+  "version": "1.0.0",
+  "description": "Personal mini player for controlling YouTube Music from the toolbar or keyboard.",
+  "minimum_chrome_version": "111",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://music.youtube.com/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "YT Music Mini Player",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "toggle": {
+      "suggested_key": { "default": "Alt+Shift+K" },
+      "description": "Play / pause"
+    },
+    "next": {
+      "suggested_key": { "default": "Alt+Shift+L" },
+      "description": "Next song"
+    },
+    "previous": {
+      "suggested_key": { "default": "Alt+Shift+J" },
+      "description": "Previous song"
+    },
+    "like": {
+      "suggested_key": { "default": "Alt+Shift+H" },
+      "description": "Like / unlike song"
+    }
+  }
+}
