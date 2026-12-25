@@ -661,7 +661,7 @@ class PlayerWindow : Window
 
     /// <summary>Tall: like Spotify's mini player. Wide: cover on the left with
     /// everything beside it. Card: for narrow windows, with the seek bar and
-    /// buttons below the cover and title. Small: controls replace the artist on hover.</summary>
+    /// buttons below the cover and title. Small: a strip with small buttons.</summary>
     void Arrange()
     {
         double w = root.ActualWidth, h = root.ActualHeight;
@@ -677,7 +677,7 @@ class PlayerWindow : Window
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
         bool wide = w - WideCover(w, h) - 44 >= 168;
-        int newLayout = tall ? 2 : !roomy ? 0 : wide ? 1 : 3;
+        int newLayout = tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h);
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
             var parts = new List<FrameworkElement>();
@@ -772,37 +772,55 @@ class PlayerWindow : Window
         gear.Place(w - 48, 3, 20);
     }
 
+    /// <summary>Row: small buttons beside the artist. Stacked: buttons on a line
+    /// of their own. Beside: buttons to the right of all the text.</summary>
+    enum Small { Row, Stacked, Beside }
+
+    static double BesideScale(double w, double h) { return Math.Max(0.9, Math.Min(1.4, h / 84)); }
+
+    static Small SmallKind(double w, double h)
+    {
+        double text = w - Math.Min(h, w * 0.4) - 98 * BesideScale(w, h) - 30;
+        return text >= 138 ? Small.Beside : h >= 82 ? Small.Stacked : Small.Row;
+    }
+
     void ArrangeSmall(double w, double h, bool hover)
     {
-        double side = Math.Min(h, w * 0.4);
+        Small kind = SmallKind(w, h);
+        double side = Math.Min(h, w * (kind == Small.Row ? 0.3 : 0.4));
         PlaceCover(0, 0, side, h, 0);
         double x = side + 14, inner = w - x - 12;
-        double k = Math.Max(0.9, Math.Min(1.4, Math.Min(h / 84, inner / 92))); // three buttons must fit
-        double size = 30 * k, left = w - 8 - (3 * size + 8);
-        // With enough room the buttons stay on the right of the text. Without it,
-        // they take the artist's line on hover, also on the right.
-        bool beside = left - x >= 138;
-        bool controls = beside || hover || paused;
-        double top = (h - 54 * k) / 2 - 2, line = top + 23 * k;
-        double y = beside ? Math.Max(22, (h - size) / 2 - 2) : line;
+        double k = kind == Small.Beside ? BesideScale(w, h)
+            : kind == Small.Stacked ? Math.Max(0.9, Math.Min(1.4, Math.Min((h - 14) / 74, inner / 92)))
+            : Math.Max(0.9, h / 84);
+
+        double size = (kind == Small.Beside ? 30 : kind == Small.Stacked ? 28 : 23) * k;
+        double gap = kind == Small.Row ? 2 : 4;
+        double left = w - 8 - 3 * size - 2 * gap, room = left - x - 8;
+        double top = kind == Small.Stacked ? (h - 12 - 74 * k) / 2 : (h - 54 * k) / 2 - 2;
+        double line = top + 23 * k; // of the artist
+        double y = kind == Small.Beside ? Math.Max(22, (h - size) / 2 - 2)
+            : kind == Small.Stacked ? top + 45 * k
+            : line + 9 * k - size / 2;
         previous.Place(left, y, size);
-        toggle.Place(left + size + 4, y, size);
-        next.Place(left + 2 * (size + 4), y, size);
+        toggle.Place(left + size + gap, y, size);
+        next.Place(left + 2 * (size + gap), y, size);
         // These two fade out here; let them leave along with their neighbors.
         shuffle.Place(left, y, size);
-        repeat.Place(left + 2 * (size + 4), y, size);
-        foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, controls);
+        repeat.Place(left + 2 * (size + gap), y, size);
+        foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, true);
 
-        double room = left - x - 8;
-        bool showVolume = controls && room >= 56 && (hover || !beside);
-        double middle = line + (beside ? 9 * k : size / 2);
+        // The volume bar has its own spot when stacked, else it replaces the
+        // artist while the mouse is here.
+        bool showVolume = room >= 54 && (hover || kind == Small.Stacked);
+        double middle = kind == Small.Stacked ? y + size / 2 : line + 9 * k;
         Ui.Place(speaker, x, middle - 6, 12, 12);
         Ui.Place(volume, x + 18, middle - 10, Math.Max(0, Math.Min(110, room - 18)), 20);
         Ui.Show(volume, showVolume);
         Ui.Show(speaker, showVolume);
-        PlaceText(title, x, top, beside ? room : inner - (hover ? 40 : 0), 14 * k);
-        PlaceText(artist, x, line, beside ? room : inner, 12.5 * k);
-        Ui.Show(artist, !(beside ? showVolume : controls));
+        PlaceText(title, x, top, kind == Small.Beside ? room : inner - (hover ? 40 : 0), 14 * k);
+        PlaceText(artist, x, line, kind == Small.Stacked ? inner : room, 12.5 * k);
+        Ui.Show(artist, kind == Small.Stacked || !showVolume);
         Ui.Place(seek, side, h - 12, w - side, 12);
         close.Place(w - 24, 3, 20);
         gear.Place(w - 46, 3, 20);
