@@ -398,7 +398,8 @@ class Settings : Popup
     public Settings()
     {
         AllowsTransparency = true;
-        Placement = PlacementMode.Center;
+        Placement = PlacementMode.Custom;
+        CustomPopupPlacementCallback = Around;
         PopupAnimation = PopupAnimation.Fade;
 
         var colors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, -4, 14) };
@@ -452,8 +453,27 @@ class Settings : Popup
         Apply();
     }
 
-    public void Toggle()
+    /// <summary>Inside a big player; next to a small one, so it stays visible.
+    /// Windows gets the places in order and uses the first that fits the screen.</summary>
+    static CustomPopupPlacement[] Around(Size menu, Size player, Point offset)
     {
+        double x = (player.Width - menu.Width) / 2, y = (player.Height - menu.Height) / 2;
+        double gap = 8;
+        if (player.Height >= menu.Height * 2.3)
+            return new[] { new CustomPopupPlacement(new Point(x, y), PopupPrimaryAxis.None) };
+        x = player.Width - menu.Width; // below or above the settings button
+        return new[]
+        {
+            new CustomPopupPlacement(new Point(x, -menu.Height - gap), PopupPrimaryAxis.Horizontal),
+            new CustomPopupPlacement(new Point(0, -menu.Height - gap), PopupPrimaryAxis.Horizontal),
+            new CustomPopupPlacement(new Point(x, player.Height + gap), PopupPrimaryAxis.Horizontal),
+            new CustomPopupPlacement(new Point(0, player.Height + gap), PopupPrimaryAxis.Horizontal),
+            new CustomPopupPlacement(new Point(-menu.Width - gap, y), PopupPrimaryAxis.Vertical),
+            new CustomPopupPlacement(new Point(player.Width + gap, y), PopupPrimaryAxis.Vertical),
+        };
+    }
+
+    public void Toggle()    {
         ticksAway = 0;
         IsOpen = !IsOpen;
     }
@@ -637,7 +657,11 @@ class PlayerWindow : Window
             volume.Show(level / 100);
         };
 
-        root.MouseLeftButtonDown += delegate { DragMove(); };
+        root.MouseLeftButtonDown += delegate
+        {
+            try { DragMove(); }
+            catch (InvalidOperationException) { } // the button is already up again
+        };
         MouseEnter += delegate { Arrange(); };
         MouseLeave += delegate { Arrange(); };
         root.SizeChanged += delegate { Arrange(); };
