@@ -47,11 +47,56 @@ async function handleAction(action, value) {
     return;
   }
   try {
+    if (PAGE_BUTTONS.includes(action)) logButton(tab.id, action);
     const state = await controlTab(tab.id, action, value);
     port?.postMessage({ state });
-    setTimeout(updatePlayer, 300); // the page applies most actions late
+    // The page applies most actions late.
+    setTimeout(updatePlayer, 150);
+    setTimeout(updatePlayer, 600);
   } catch (err) {
     console.warn('Could not control YouTube Music:', err);
+  }
+}
+
+const PAGE_BUTTONS = ['next', 'previous', 'shuffle', 'repeat', 'like'];
+
+/**
+ * Writes what the page's buttons look like before and after a press to
+ * companion/bin/log.txt on this computer, to track down layout differences.
+ */
+async function logButton(tabId, action) {
+  const describe = () => {
+    const bar = document.querySelector('ytmusic-player-bar');
+    const buttons = [...(bar?.querySelectorAll('button, [role="button"]') ?? [])].map((el) => {
+      const host = el.closest('yt-icon-button, yt-button-shape, like-button-view-model') ?? el;
+      return [
+        el.checkVisibility({ visibilityProperty: true }) ? 'visible' : 'hidden',
+        el.getAttribute('aria-label') || el.title,
+        `pressed=${el.getAttribute('aria-pressed')}`,
+        `${host.localName}#${host.id}.${String(host.className).split(' ')[0]}`,
+      ].join(' ');
+    });
+    return {
+      page: document.visibilityState,
+      bar: Boolean(bar),
+      title: navigator.mediaSession?.metadata?.title,
+      repeat: bar?.getAttribute('repeat-mode'),
+      like: bar?.querySelector('ytmusic-like-button-renderer')?.getAttribute('like-status'),
+      buttons,
+    };
+  };
+  const look = async () => {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId }, world: 'MAIN', func: describe,
+    });
+    return injection?.result;
+  };
+  try {
+    const before = await look();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    port?.postMessage({ log: JSON.stringify({ action, tabId, before, after: await look() }) });
+  } catch (err) {
+    port?.postMessage({ log: `${action}: ${err.message}` });
   }
 }
 

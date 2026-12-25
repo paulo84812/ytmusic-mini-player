@@ -32,10 +32,31 @@ function ytmPageControl(action, value) {
   const bar = document.querySelector('ytmusic-player-bar');
   const meta = navigator.mediaSession?.metadata;
 
-  const click = (selector) => {
-    const el = bar?.querySelector(selector);
-    (el?.querySelector('button') ?? el)?.click();
+  // The page can hold several copies of a button (old and new layouts, a
+  // collapsed menu), where only the visible one works. Labels are the fallback
+  // for layouts with other class names.
+  const BUTTONS = {
+    next: ['.next-button', /^next/i],
+    previous: ['.previous-button', /^previous/i],
+    shuffle: ['.shuffle', /shuffle/i],
+    repeat: ['.repeat', /repeat/i],
+    like: ['#button-shape-like, .like, like-button-view-model', /^like/i],
   };
+  const findButton = (name) => {
+    const [selector, label] = BUTTONS[name];
+    const inner = (el) =>
+      el.matches('button') ? el : el.querySelector('button, [role="button"]') ?? el;
+    const byClass = [...(bar?.querySelectorAll(selector) ?? [])].map(inner);
+    const byLabel = [...(bar?.querySelectorAll('button, [role="button"]') ?? [])]
+      .filter((el) => label.test(el.getAttribute('aria-label') || el.title || ''));
+    const found = [...byClass, ...byLabel];
+    return (
+      found.find((el) => el.checkVisibility({ visibilityProperty: true })) ??
+      byClass.find((el) => byLabel.includes(el)) ?? // all hidden in a narrow window
+      found[0]
+    );
+  };
+  const isPressed = (name) => findButton(name)?.getAttribute('aria-pressed') === 'true';
   const isPaused = () =>
     video
       ? video.paused
@@ -61,19 +82,11 @@ function ytmPageControl(action, value) {
       }
       break;
     case 'next':
-      click('.next-button');
-      break;
     case 'previous':
-      click('.previous-button');
-      break;
     case 'shuffle':
-      click('.shuffle');
-      break;
     case 'repeat':
-      click('.repeat');
-      break;
     case 'like':
-      click('#button-shape-like');
+      findButton(action)?.click();
       break;
     case 'seek':
       if (api) call('seekTo', value, true);
@@ -108,21 +121,35 @@ function ytmPageControl(action, value) {
     duration: call('getDuration') || video?.duration || 0,
     volume: isMuted ? 0 : call('getVolume') ?? videoVolume,
     liked:
+      isPressed('like') ||
       bar
         ?.querySelector('ytmusic-like-button-renderer')
         ?.getAttribute('like-status') === 'LIKE',
+    shuffled: isPressed('shuffle'),
     repeat: bar?.getAttribute('repeat-mode') || 'NONE', // NONE | ALL | ONE
   };
 }
 
+let currentTabId = null;
+let silentChecks = 0;
+
 /**
  * The YouTube Music tab or app window to control: one that is making sound,
- * otherwise the one used last.
+ * otherwise the one used last. With several open it stays on the same one
+ * through the short silence between songs.
  */
 async function findYtmTab() {
   const tabs = await chrome.tabs.query({ url: `${YTM_URL}*` });
+  const current = tabs.find((t) => t.id === currentTabId);
+  const audible = tabs.find((t) => t.audible);
+  silentChecks = current?.audible ? 0 : silentChecks + 1;
+  if (current && (current.audible || !audible || silentChecks < 5)) return current;
+
   tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
-  return tabs.find((t) => t.audible) ?? tabs[0] ?? null;
+  const tab = audible ?? tabs[0] ?? null;
+  currentTabId = tab?.id ?? null;
+  silentChecks = 0;
+  return tab;
 }
 
 /** Runs an action in the tab and resolves to the player state (or null). */

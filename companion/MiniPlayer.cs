@@ -52,8 +52,10 @@ static class Program
                 int length = BitConverter.ToInt32(ReadExactly(input, 4), 0);
                 string text = Encoding.UTF8.GetString(ReadExactly(input, length));
                 var message = Json.DeserializeObject(text) as Dictionary<string, object>;
-                object state;
-                if (message == null || !message.TryGetValue("state", out state)) continue;
+                object state, log;
+                if (message == null) continue;
+                if (message.TryGetValue("log", out log)) Log(log as string);
+                if (!message.TryGetValue("state", out state)) continue;
                 window.Dispatcher.BeginInvoke(new Action(delegate
                 {
                     window.SetState(state as Dictionary<string, object>);
@@ -63,6 +65,18 @@ static class Program
         catch (EndOfStreamException) { } // Chrome or the extension closed
         catch (IOException) { }
         window.Dispatcher.BeginInvoke(new Action(window.Close));
+    }
+
+    static void Log(string text)
+    {
+        string file = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log.txt");
+        try
+        {
+            if (File.Exists(file) && new FileInfo(file).Length > 200000) File.Delete(file);
+            File.AppendAllText(file, DateTime.Now.ToString("s") + " " + text + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static byte[] ReadExactly(Stream input, int count)
@@ -516,8 +530,11 @@ class PlayerWindow : Window
             string mode = Text(state, "repeat");
             repeat.Set(Repeat, mode == "ONE" ? "Repeat: one" : mode == "ALL" ? "Repeat: all" : "Repeat: off",
                 mode == "ONE" || mode == "ALL");
+            object shuffled;
+            state.TryGetValue("shuffled", out shuffled);
             bool liked = true.Equals(state["liked"]);
             like.Set(Heart, liked ? "Unlike" : "Like", liked);
+            shuffle.Set(Shuffle, "Shuffle queue", true.Equals(shuffled));
         }
         LoadCover(hasSong ? Text(state, "artwork") : "");
         ShowTime();

@@ -44,7 +44,7 @@ Change them at `chrome://extensions/shortcuts`. Set a shortcut to **Global** the
 
 ## Permissions
 
-The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves only its own place and size.
+The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves its own place and size, plus `companion/bin/log.txt`: a short record of the page's buttons and the song title when you press one, kept on this computer to help fix layout problems.
 
 ## If something stops working
 
