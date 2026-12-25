@@ -1,208 +1,225 @@
 // Runs in the YouTube Music page after player.js. Adds a "Floating player"
-// button that opens an always-on-top window (Document Picture-in-Picture).
-// Chrome only allows that window to open from a click inside the page.
+// button that opens a borderless always-on-top box.
+//
+// The box is a picture-in-picture video whose picture is drawn here on a
+// canvas. Unlike Document Picture-in-Picture, that window has no title bar;
+// Chrome shows its own play/previous/next buttons over it on hover.
 
 (() => {
-  const VERSION = '1.4.0'; // keep equal to manifest.json
-  if (!window.documentPictureInPicture) return;
+  const VERSION = '1.5.0'; // keep equal to manifest.json
+  if (!document.pictureInPictureEnabled) return;
   if (window.ytmMiniPlayer?.version === VERSION) return;
   // An older copy is still in this page (the extension was just updated).
   document.querySelector('#ytm-mini-launcher')?.remove();
-  documentPictureInPicture.window?.close();
+  window.documentPictureInPicture?.window?.close();
+  window.ytmMiniPlayer?.close?.();
 
-  const ICONS = {
-    float: 'M19 7h-8v6h8zm2-4H3a2 2 0 0 0-2 2v14c0 1.100.9 2 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18z',
-    previous: 'M6 6h2v12H6zm3.500 6 8.500 6V6z',
-    play: 'M8 5v14l11-7z',
-    pause: 'M6 5h4v14H6zm8 0h4v14h-4z',
-    next: 'm6 18 8.500-6L6 6zM16 6v12h2V6z',
-  };
+  // Laid out like Spotify's mini player: big cover, song below, progress last.
+  const WIDTH = 600;
+  const HEIGHT = 768;
+  const PAD = 40;
+  const COVER = WIDTH - 2 * PAD;
+  const FRAME_MS = 100; // the light drifts slowly, so few frames are enough
+  const FONT = 'system-ui, sans-serif';
 
-  // While music plays only the cover, song and a thin progress line show.
-  // Controls replace the artist line on hover, keyboard focus or pause.
-  const CSS = `
-    * { box-sizing: border-box; }
-    html { color-scheme: dark; }
-    body {
-      display: flex; height: 100vh; margin: 0; overflow: hidden;
-      background: #17120f; color: #f6efe9; font: 13px/1.35 system-ui, sans-serif;
-      user-select: none;
+  const newCanvas = (width, height) =>
+    Object.assign(document.createElement('canvas'), { width, height });
+  const canvas = newCanvas(WIDTH, HEIGHT);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const light = newCanvas(WIDTH / 4, HEIGHT / 4); // blurred cover, made once per song
+
+  let state = null;
+  let cover = null;
+  let coverUrl = '';
+  let timer = 0;
+
+  /** Draws an image cropped to fill a box. */
+  function drawFilled(target, image, x, y, w, h) {
+    const scale = Math.max(w / image.width, h / image.height);
+    const sw = w / scale;
+    const sh = h / scale;
+    target.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h);
+  }
+
+  async function loadCover(url) {
+    if (url === coverUrl) return;
+    coverUrl = url;
+    let image = null;
+    if (url) {
+      try {
+        const response = await fetch(url, { credentials: 'omit' });
+        image = await createImageBitmap(await response.blob());
+      } catch {
+        // No cover: the box keeps its plain background.
+      }
     }
-    .art { flex: none; width: min(100vh, 40vw); height: 100vh; object-fit: cover; background: #2a221d; }
-    .art:not([src]) { visibility: hidden; width: 0; }
-    .info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 14px 4px; }
-    .title, .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .title { font-size: 14px; font-weight: 600; }
-    .swap { display: grid; align-items: center; height: 34px; }
-    .swap > * { grid-area: 1 / 1; min-width: 0; transition: opacity .15s; }
-    .artist { align-self: start; color: #b3a59b; pointer-events: none; }
-    .controls { display: flex; align-items: center; gap: 2px; margin-left: -6px; opacity: 0; }
-    body:is(:hover, .paused, :has(:focus-visible)) .controls { opacity: 1; }
-    body:is(:hover, .paused, :has(:focus-visible)) .artist { opacity: 0; }
-    body.empty .artist { opacity: 1; padding-left: 104px; align-self: center; }
-    body.empty :is(.volume, .time, .seek) { display: none; }
-    .time { margin-left: auto; color: #b3a59b; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    button { flex: none; padding: 5px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
-    button:hover { background: #40352e; }
-    :focus-visible { outline: 2px solid #ff6b4a; outline-offset: -2px; }
-    svg { display: block; width: 20px; height: 20px; fill: currentColor; }
-    input { appearance: none; margin: 0; background: none; cursor: pointer; }
-    input::-webkit-slider-runnable-track {
-      height: var(--h, 3px); border-radius: var(--r, 2px);
-      background: linear-gradient(to right, var(--fill, #f6efe9) var(--p, 0%), #40352e var(--p, 0%));
+    if (url !== coverUrl) return; // the song changed again meanwhile
+    cover = image;
+    if (cover) {
+      const c = light.getContext('2d');
+      c.filter = 'blur(14px) saturate(1.8)';
+      drawFilled(c, cover, -20, -20, light.width + 40, light.height + 40);
     }
-    input::-webkit-slider-thumb { appearance: none; width: 10px; height: var(--h, 3px); background: none; }
-    .volume { flex: 0 1 56px; min-width: 0; height: 20px; margin-left: 6px; }
-    .seek { --fill: #ff6b4a; --r: 0; position: fixed; inset: auto 0 0; width: 100%; height: 12px; display: flex; align-items: flex-end; }
-    body:hover .seek { --h: 6px; }
-    @media (max-width: 300px) { .time { display: none; } }
-    @media (prefers-reduced-motion: reduce) { .swap > * { transition: none; } }
-  `;
+    draw();
+  }
 
-  // The page blocks innerHTML (Trusted Types), so elements are built by hand.
-  const make = (doc, tag, props = {}, ...children) => {
-    const el = Object.assign(doc.createElement(tag), props);
-    el.append(...children);
-    return el;
-  };
-  const icon = (doc, name) => {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = doc.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    const path = doc.createElementNS(ns, 'path');
-    path.setAttribute('d', ICONS[name]);
-    svg.append(path);
-    return svg;
-  };
-  const iconButton = (doc, name, label, onclick) => {
-    const button = make(doc, 'button', { title: label, onclick }, icon(doc, name));
-    button.setAttribute('aria-label', label);
-    return button;
-  };
-  const clock = (seconds) => {
+  function fitText(text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    const chars = [...text];
+    while (chars.length && ctx.measureText(`${chars.join('')}…`).width > maxWidth) chars.pop();
+    return `${chars.join('').trimEnd()}…`;
+  }
+
+  function clock(seconds) {
     const s = Math.floor(seconds);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
-
-  function build(pip) {
-    const doc = pip.document;
-    doc.title = 'YT Music Mini Player';
-    const sheet = new pip.CSSStyleSheet();
-    sheet.replaceSync(CSS);
-    doc.adoptedStyleSheets = [sheet];
-
-    let seeking = false;
-    const act = (action, value) => {
-      render(ytmPageControl(action, value));
-      pip.setTimeout(refresh, 300); // the page applies most actions late
-    };
-
-    const art = make(doc, 'img', { className: 'art', alt: '' });
-    const title = make(doc, 'div', { className: 'title' });
-    const artist = make(doc, 'div', { className: 'artist' });
-    const toggle = iconButton(doc, 'play', 'Play', () => act('toggle'));
-    toggle.className = 'main';
-    const time = make(doc, 'span', { className: 'time' });
-    const seek = make(doc, 'input', {
-      className: 'seek', type: 'range', min: 0, max: 0, value: 0, ariaLabel: 'Seek',
-      oninput: () => { seeking = true; fill(seek); },
-      onchange: () => { seeking = false; act('seek', Number(seek.value)); },
-    });
-    const volume = make(doc, 'input', {
-      className: 'volume', type: 'range', min: 0, max: 100, ariaLabel: 'Volume',
-      oninput: () => { ytmPageControl('volume', Number(volume.value)); fill(volume); },
-    });
-
-    doc.body.append(
-      art,
-      make(doc, 'div', { className: 'info' },
-        title,
-        make(doc, 'div', { className: 'swap' },
-          artist,
-          make(doc, 'div', { className: 'controls' },
-            iconButton(doc, 'previous', 'Previous', () => act('previous')),
-            toggle,
-            iconButton(doc, 'next', 'Next', () => act('next')),
-            volume,
-            time))),
-      seek,
-    );
-
-    const fill = (input) =>
-      input.style.setProperty('--p', `${(input.value / (input.max || 1)) * 100}%`);
-
-    function render(state) {
-      title.textContent = title.title = state?.title ?? 'Nothing is playing';
-      artist.textContent = state ? state.artist : emptyHint();
-      doc.body.classList.toggle('empty', !state);
-      doc.body.classList.toggle('paused', !state || state.paused);
-      if (!state) return;
-      if (state.artwork && art.src !== state.artwork) art.src = state.artwork;
-      const label = state.paused ? 'Play' : 'Pause';
-      if (toggle.title !== label || !toggle.dataset.ready) {
-        toggle.dataset.ready = '1';
-        toggle.title = label;
-        toggle.setAttribute('aria-label', label);
-        toggle.replaceChildren(icon(doc, state.paused ? 'play' : 'pause'));
-      }
-      if (!seeking) {
-        seek.max = Math.floor(state.duration);
-        seek.value = state.time;
-        fill(seek);
-      }
-      time.textContent = `${clock(state.time)} / ${clock(state.duration)}`;
-      if (!volume.matches(':active')) {
-        volume.value = state.volume;
-        fill(volume);
-      }
-    }
-    function emptyHint() {
-      const has = (selector) => document.querySelectorAll(selector).length;
-      return has('video') || has('#movie_player')
-        ? 'Press play to start'
-        : `Player not found (bar: ${has('ytmusic-player-bar')})`;
-    }
-    function refresh() {
-      try {
-        render(ytmPageControl('state'));
-      } catch (err) {
-        artist.textContent = `Error: ${err.message}`;
-      }
-    }
-
-    refresh();
-    pip.setInterval(refresh, 1000);
-    // Media events don't bubble but can be captured. They keep the player in
-    // step even when Chrome slows down timers for a hidden page.
-    const events = ['play', 'pause', 'timeupdate', 'loadedmetadata', 'volumechange'];
-    events.forEach((name) => document.addEventListener(name, refresh, true));
-    pip.addEventListener('pagehide', () => {
-      events.forEach((name) => document.removeEventListener(name, refresh, true));
-    });
   }
 
+  function draw() {
+    ctx.fillStyle = '#17120f';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    if (cover) {
+      // Two copies of the blurred cover drift against each other.
+      const t = performance.now() / 1000;
+      const dx = Math.sin(t / 5) * 90;
+      const dy = Math.cos(t / 7) * 40;
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(light, -120 + dx, -60 + dy, WIDTH + 240, HEIGHT + 120);
+      ctx.save();
+      ctx.globalAlpha = 0.45 + Math.sin(t / 3) * 0.1;
+      ctx.globalCompositeOperation = 'screen';
+      ctx.translate(WIDTH, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(light, -120 + dx, -60 - dy, WIDTH + 240, HEIGHT + 120);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+      // Keep the text readable on bright covers.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(PAD, PAD, COVER, COVER, 20);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 48;
+      ctx.shadowOffsetY = 12;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.clip();
+      drawFilled(ctx, cover, PAD, PAD, COVER, COVER);
+      ctx.restore();
+    }
+
+    if (!cover) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.beginPath();
+      ctx.roundRect(PAD, PAD, COVER, COVER, 20);
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fff';
+    ctx.font = `700 42px ${FONT}`;
+    ctx.fillText(fitText(state?.title ?? 'Nothing is playing', COVER), PAD, 620);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.font = `30px ${FONT}`;
+    ctx.fillText(fitText(state ? state.artist : 'Press play to start', COVER), PAD, 663);
+
+    if (state?.duration) {
+      const bar = (width, color) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(PAD, 690, width, 8, 4);
+        ctx.fill();
+      };
+      bar(COVER, 'rgba(255, 255, 255, 0.28)');
+      bar(COVER * Math.min(1, state.time / state.duration), '#fff');
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.font = `22px ${FONT}`;
+      ctx.fillText(clock(state.time), PAD, 730);
+      ctx.textAlign = 'right';
+      ctx.fillText(clock(state.duration), PAD + COVER, 730);
+    }
+  }
+  // The canvas as a video. It is never added to the page.
+  const video = Object.assign(document.createElement('video'), { muted: true });
+  video.srcObject = canvas.captureStream();
+  video.play().catch(() => {});
+  draw(); // after captureStream, which only records new drawing
+
+  const isOpen = () => document.pictureInPictureElement === video;
+
+  function refresh() {
+    state = ytmPageControl('state');
+    loadCover(state?.artwork ?? '');
+    draw();
+    // Chrome's play/pause button follows this video, so mirror the music.
+    const paused = !state || state.paused;
+    if (paused && !video.paused) video.pause();
+    else if (!paused && video.paused) video.play().catch(() => {});
+  }
+
+  const events = ['play', 'pause', 'timeupdate', 'loadedmetadata'];
   const confirmLeave = (event) => event.preventDefault();
 
-  async function open() {
-    if (documentPictureInPicture.window) return;
-    const pip = await documentPictureInPicture.requestWindow({
-      width: 340,
-      height: 80,
-      disallowReturnToOpener: true, // no "Back to tab" button to hit by accident
-    });
-    build(pip);
+  function start() {
     launcher.hidden = true;
+    refresh();
+    let ticks = 0;
+    timer = setInterval(() => {
+      ticks += 1;
+      if (ticks % 10 === 0) refresh();
+      else if (state && !state.paused) draw();
+    }, FRAME_MS);
+    events.forEach((name) => document.addEventListener(name, refresh, true));
     // Closing or refreshing this page closes the player, so ask first.
     window.addEventListener('beforeunload', confirmLeave);
-    pip.addEventListener('pagehide', () => {
-      launcher.hidden = false;
-      window.removeEventListener('beforeunload', confirmLeave);
-    });
   }
 
-  const launcher = make(document, 'button', { title: 'Open the always-on-top player', onclick: open },
-    icon(document, 'float'), 'Floating player');
+  function stop() {
+    launcher.hidden = false;
+    clearInterval(timer);
+    events.forEach((name) => document.removeEventListener(name, refresh, true));
+    window.removeEventListener('beforeunload', confirmLeave);
+  }
+
+  video.addEventListener('enterpictureinpicture', start);
+  video.addEventListener('leavepictureinpicture', stop);
+
+  async function open() {
+    if (isOpen()) return;
+    // Chrome only opens a video that already has a picture.
+    video.play().catch(() => {});
+    draw();
+    if (!video.readyState) {
+      // A page that was never visible yet draws nothing, so don't wait forever.
+      await new Promise((resolve, reject) => {
+        video.addEventListener('loadedmetadata', resolve, { once: true });
+        setTimeout(reject, 1500, new Error('No picture yet'));
+      });
+    }
+    await video.requestPictureInPicture();
+  }
+
+  async function close() {
+    if (isOpen()) await document.exitPictureInPicture();
+  }
+
+  // The page blocks innerHTML (Trusted Types), so elements are built by hand.
+  const SVG = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(SVG, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M19 7h-8v6h8zm2-4H3a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18z');
+  icon.append(path);
+
+  const launcher = document.createElement('button');
   launcher.id = 'ytm-mini-launcher';
+  launcher.title = 'Open the always-on-top player';
+  launcher.append(icon, 'Floating player');
+  launcher.addEventListener('click', open);
+
   const style = new CSSStyleSheet();
   style.replaceSync(`
     #ytm-mini-launcher {
@@ -217,5 +234,5 @@
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
   document.body.append(launcher);
 
-  window.ytmMiniPlayer = { open, version: VERSION };
+  window.ytmMiniPlayer = { open, close, version: VERSION };
 })();

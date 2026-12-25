@@ -19,9 +19,9 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 
 ## Floating player
 
-Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. Drag it anywhere and resize it from the edges. While music plays it shows only the cover, song and progress; move the mouse over it for the controls.
+Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. It is a borderless box showing the cover, song and progress, lit by slowly moving colors from the cover. Move the mouse over it for Chrome's play/pause, previous, next and close buttons. Drag it anywhere and resize it from a corner. Volume and seeking are in the toolbar popup.
 
-It lives as long as the YouTube Music tab does, so Chrome asks before you close or refresh that tab while the player is open. Opening another picture-in-picture window also closes it, because Chrome allows only one.
+It lives as long as the YouTube Music tab does, so Chrome asks before you close or refresh that tab while the player is open. Opening another picture-in-picture video also closes it, because Chrome allows only one.
 
 It also works in the installed YouTube Music app, and you can open it before playing anything: its play button starts the first song or mix on the page.
 
