@@ -16,14 +16,18 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose this folder.
 4. Pin the extension from the puzzle-piece menu.
+5. For the floating player (Windows only), double-click `companion/install.cmd` once.
 
 ## Floating player
 
-Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. It is a borderless box showing the cover, song and progress, lit by slowly moving colors from the cover. Move the mouse over it for Chrome's play/pause, previous, next and close buttons. Drag it anywhere and resize it from a corner. Volume and seeking are in the toolbar popup.
+Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. It is a real window, not a picture-in-picture video: no title bar, always on top, lit by slowly moving colors from the cover, and clicking it does not take the keyboard from a game.
 
-It lives as long as the YouTube Music tab does, so Chrome asks before you close or refresh that tab while the player is open. Opening another picture-in-picture video also closes it, because Chrome allows only one.
+- Drag it anywhere, and drag any edge to resize it. It remembers its place and size.
+- Tall shows the big cover, wide puts the cover beside the controls, and small shows only the song, with controls on hover.
+- Scroll over it to change the volume.
+- It stays open when the YouTube Music tab is refreshed or closed. It closes with its X, with Chrome, or when the extension is reloaded.
 
-It also works in the installed YouTube Music app, and you can open it before playing anything: its play button starts the first song or mix on the page.
+Chrome cannot open such a window itself, so `companion/MiniPlayer.cs` provides it. `install.cmd` builds it with the compiler included in Windows and registers it for this extension only. Run `install.cmd` again if you move this folder or change that file; `uninstall.cmd` disconnects it.
 
 For games, set the display mode to **Borderless** or **Windowed**. Exclusive fullscreen draws over every other window, including this one.
 
@@ -40,10 +44,10 @@ Change them at `chrome://extensions/shortcuts`. Set a shortcut to **Global** the
 
 ## Permissions
 
-The extension can only access `music.youtube.com`. It collects and stores nothing.
+The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves only its own place and size.
 
 ## If something stops working
 
-The extension relies on YouTube Music's page structure, which can change. Everything that touches the page is in `ytmPageControl` in `player.js`; the floating player is in `miniplayer.js`.
+The extension relies on YouTube Music's page structure, which can change. Everything that touches the page is in `ytmPageControl` in `player.js`; the floating player is in `companion/MiniPlayer.cs`.
 
 This is an unofficial project, not affiliated with YouTube or Google.

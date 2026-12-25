@@ -18,7 +18,6 @@
   function renderEmpty() {
     $('player').hidden = true;
     $('empty').hidden = false;
-    $('footer').hidden = !tab;
     $('message').textContent = tab
       ? 'Nothing is playing yet.'
       : 'YouTube Music is not open.';
@@ -29,7 +28,6 @@
     if (!state) return renderEmpty();
     $('empty').hidden = true;
     $('player').hidden = false;
-    $('footer').hidden = false;
 
     $('title').textContent = state.title;
     $('artist').textContent = state.artist;
@@ -91,16 +89,9 @@
   });
 
   $('float').addEventListener('click', async () => {
-    try {
-      await injectMiniPlayer(tab.id);
-      const [{ result: opened }] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        world: 'MAIN',
-        func: () => window.ytmMiniPlayer.open().then(() => true, () => false),
-      });
-      if (opened) return window.close();
-    } catch {}
-    goToTab(); // Chrome wants a click in the page: show its button instead
+    const { error } = await chrome.runtime.sendMessage({ type: 'open-player' });
+    if (error) $('float').textContent = error;
+    else window.close();
   });
 
   $('open').addEventListener('click', goToTab);
