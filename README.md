@@ -52,3 +52,7 @@ The extension can only access `music.youtube.com` and start the floating player 
 The extension relies on YouTube Music's page structure, which can change. Everything that touches the page is in `ytmPageControl` in `player.js`; the floating player is in `companion/MiniPlayer.cs`.
 
 This is an unofficial project, not affiliated with YouTube or Google.
+
+## License
+
+[MIT](LICENSE)
