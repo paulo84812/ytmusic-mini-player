@@ -46,14 +46,16 @@
       <svg class="speaker" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9zm13.500 3A4.500 4.500 0 0 0 14 8v8a4.500 4.500 0 0 0 2.500-4z"/></svg>
       <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
     </div>
-
-    <button id="float">Open floating player</button>
   </main>
 
   <section id="empty" hidden>
     <p id="message"></p>
     <button id="launch"></button>
   </section>
+
+  <footer id="footer" hidden>
+    <button id="float">Open floating player</button>
+  </footer>
 
   <script src="player.js"></script>
   <script src="popup.js"></script>

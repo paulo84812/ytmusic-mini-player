@@ -109,7 +109,8 @@ input[type="range"] {
 
 #empty { text-align: center; }
 #message { margin: 4px 0 14px; color: var(--muted); }
-#float { width: 100%; margin-top: 14px; }
+footer { padding: 0 16px 16px; }
+#float { width: 100%; }
 #launch, #float {
   padding: 9px 16px;
   border-radius: 18px;

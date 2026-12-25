@@ -19,9 +19,18 @@ function ytmPageControl(action, value) {
     (el?.querySelector('button') ?? el)?.click();
   };
 
+  const getTitle = () =>
+    navigator.mediaSession?.metadata?.title ||
+    bar.querySelector('.title')?.textContent?.trim() ||
+    '';
+
   switch (action) {
     case 'toggle':
-      if (video.paused) api.playVideo();
+      if (!getTitle()) {
+        // Nothing loaded yet: start the first song or mix on the page.
+        const first = document.querySelector('ytmusic-play-button-renderer');
+        first?.click();
+      } else if (video.paused) api.playVideo();
       else api.pauseVideo();
       break;
     case 'next':
@@ -52,8 +61,7 @@ function ytmPageControl(action, value) {
   }
 
   const meta = navigator.mediaSession?.metadata;
-  const title =
-    meta?.title || bar.querySelector('.title')?.textContent?.trim() || '';
+  const title = getTitle();
   if (!title) return null;
 
   return {
@@ -72,9 +80,13 @@ function ytmPageControl(action, value) {
   };
 }
 
-/** The YouTube Music tab to control, preferring one that is making sound. */
+/**
+ * The YouTube Music tab or app window to control: one that is making sound,
+ * otherwise the one used last.
+ */
 async function findYtmTab() {
   const tabs = await chrome.tabs.query({ url: `${YTM_URL}*` });
+  tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
   return tabs.find((t) => t.audible) ?? tabs[0] ?? null;
 }
 

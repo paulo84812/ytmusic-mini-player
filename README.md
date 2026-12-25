@@ -21,6 +21,8 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 
 Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. Drag it anywhere and resize it from the edges. It closes if you close or refresh the YouTube Music tab.
 
+It also works in the installed YouTube Music app, and you can open it before playing anything: its play button starts the first song or mix on the page.
+
 For games, set the display mode to **Borderless** or **Windowed**. Exclusive fullscreen draws over every other window, including this one.
 
 ## Shortcuts

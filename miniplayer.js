@@ -104,7 +104,7 @@
 
     function render(state) {
       title.textContent = title.title = state?.title ?? 'Nothing is playing';
-      artist.textContent = state?.artist ?? '';
+      artist.textContent = state ? state.artist : 'Press play to start';
       if (!state) return;
       if (state.artwork && art.src !== state.artwork) art.src = state.artwork;
       const label = state.paused ? 'Play' : 'Pause';

@@ -18,16 +18,18 @@
   function renderEmpty() {
     $('player').hidden = true;
     $('empty').hidden = false;
+    $('footer').hidden = !tab;
     $('message').textContent = tab
-      ? 'Nothing is playing, or the tab is asleep. Open it and pick a song.'
+      ? 'Nothing is playing yet.'
       : 'YouTube Music is not open.';
-    $('launch').textContent = tab ? 'Go to tab' : 'Open YouTube Music';
+    $('launch').textContent = tab ? 'Go to YouTube Music' : 'Open YouTube Music';
   }
 
   function render(state) {
     if (!state) return renderEmpty();
     $('empty').hidden = true;
     $('player').hidden = false;
+    $('footer').hidden = false;
 
     $('title').textContent = state.title;
     $('artist').textContent = state.artist;
