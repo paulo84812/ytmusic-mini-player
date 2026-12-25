@@ -33,8 +33,8 @@ function ytmPageControl(action, value) {
   const meta = navigator.mediaSession?.metadata;
 
   // The page can hold several copies of a button (old and new layouts, a
-  // collapsed menu), where only the visible one works. Labels are the fallback
-  // for layouts with other class names.
+  // collapsed menu), where only the visible one works. Labels are the surest
+  // sign; class names cover pages in other languages.
   const BUTTONS = {
     next: ['.next-button', /^next/i],
     previous: ['.previous-button', /^previous/i],
@@ -49,14 +49,24 @@ function ytmPageControl(action, value) {
     const byClass = [...(bar?.querySelectorAll(selector) ?? [])].map(inner);
     const byLabel = [...(bar?.querySelectorAll('button, [role="button"]') ?? [])]
       .filter((el) => label.test(el.getAttribute('aria-label') || el.title || ''));
-    const found = [...byClass, ...byLabel];
+    const found = [...byLabel, ...byClass];
     return (
       found.find((el) => el.checkVisibility({ visibilityProperty: true })) ??
       byClass.find((el) => byLabel.includes(el)) ?? // all hidden in a narrow window
       found[0]
     );
   };
-  const isPressed = (name) => findButton(name)?.getAttribute('aria-pressed') === 'true';
+  /** true or false from the button itself, or undefined if it doesn't say. */
+  const isPressed = (name) => {
+    const pressed = findButton(name)?.getAttribute('aria-pressed');
+    return pressed ? pressed === 'true' : undefined;
+  };
+  const getRepeat = () => {
+    const label = findButton('repeat')?.getAttribute('aria-label') ?? '';
+    const mode = label.match(/\b(off|all|one)\b/i)?.[1].toLowerCase();
+    if (mode) return { off: 'NONE', all: 'ALL', one: 'ONE' }[mode];
+    return bar?.getAttribute('repeat-mode') || (isPressed('repeat') ? 'ALL' : 'NONE');
+  };
   const isPaused = () =>
     video
       ? video.paused
@@ -121,12 +131,12 @@ function ytmPageControl(action, value) {
     duration: call('getDuration') || video?.duration || 0,
     volume: isMuted ? 0 : call('getVolume') ?? videoVolume,
     liked:
-      isPressed('like') ||
+      isPressed('like') ??
       bar
         ?.querySelector('ytmusic-like-button-renderer')
         ?.getAttribute('like-status') === 'LIKE',
-    shuffled: isPressed('shuffle'),
-    repeat: bar?.getAttribute('repeat-mode') || 'NONE', // NONE | ALL | ONE
+    shuffled: isPressed('shuffle') ?? false,
+    repeat: getRepeat(), // NONE | ALL | ONE
   };
 }
 
