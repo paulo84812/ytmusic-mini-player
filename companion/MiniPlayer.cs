@@ -334,6 +334,7 @@ static class Ui
 /// <summary>The ambient light of one song: its blurred cover, twice, drifting slowly.</summary>
 class Glow : Canvas
 {
+    const double DriftX = 38, DriftY = 24;
     readonly Image light1 = new Image { Stretch = Stretch.Fill };
     readonly Image light2 = new Image { Stretch = Stretch.Fill, Opacity = 0.5 };
 
@@ -351,7 +352,9 @@ class Glow : Canvas
 
     public void Resize(double w, double h)
     {
-        foreach (var light in new[] { light1, light2 }) Ui.Place(light, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
+        // Past the edges by more than it drifts, or a dark strip would show.
+        double x = Math.Max(w * 0.2, DriftX + 6), y = Math.Max(h * 0.2, DriftY + 6);
+        foreach (var light in new[] { light1, light2 }) Ui.Place(light, -x, -y, w + 2 * x, h + 2 * y);
     }
 
     static void Drift(Image image, int direction, double secondsX, double secondsY)
@@ -361,8 +364,8 @@ class Glow : Canvas
         group.Children.Add(new ScaleTransform(direction, 1));
         group.Children.Add(move);
         image.RenderTransform = group;
-        move.BeginAnimation(TranslateTransform.XProperty, Wave(38, secondsX));
-        move.BeginAnimation(TranslateTransform.YProperty, Wave(24, secondsY));
+        move.BeginAnimation(TranslateTransform.XProperty, Wave(DriftX, secondsX));
+        move.BeginAnimation(TranslateTransform.YProperty, Wave(DriftY, secondsY));
     }
 
     static DoubleAnimation Wave(double distance, double seconds)
@@ -656,8 +659,6 @@ class PlayerWindow : Window
 
     // ---- Layout -------------------------------------------------------------
 
-    const double TallVolume = 1.45; // from this height, relative to the width, tall has a volume bar
-
     /// <summary>Tall: like Spotify's mini player. Wide: cover on the left with
     /// everything beside it. Card: for narrow windows, with the seek bar and
     /// buttons below the cover and title. Small: controls replace the artist on hover.</summary>
@@ -676,7 +677,7 @@ class PlayerWindow : Window
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
         bool wide = w - WideCover(w, h) - 44 >= 168;
-        int newLayout = tall ? (h >= w * TallVolume ? 3 : 2) : !roomy ? 0 : wide ? 1 : 4;
+        int newLayout = tall ? 2 : !roomy ? 0 : wide ? 1 : 3;
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
             var parts = new List<FrameworkElement>();
@@ -706,8 +707,7 @@ class PlayerWindow : Window
     {
         double k = Math.Max(0.85, Math.Min(1.5, w / 320));
         double pad = 16 * k;
-        bool showVolume = h >= w * TallVolume;
-        double below = (24 + 20 + 14 + 18 + 18 + 48 + (showVolume ? 30 : 0)) * k;
+        double below = (24 + 20 + 14 + 18 + 18 + 48 + 30) * k;
         double side = Math.Max(40, Math.Min(w - 2 * pad, h - below - 2 * pad));
         double y = pad + Math.Max(0, (h - below - 2 * pad - side) / 2);
         PlaceCover((w - side) / 2, y, side, side, 10 * k);
@@ -721,11 +721,7 @@ class PlayerWindow : Window
         PlaceSeek(pad, y, inner, k);
         y += 34 * k;
         PlaceButtons(pad, y, inner, k, true);
-        Ui.Show(volume, showVolume);
-        Ui.Show(speaker, showVolume);
-        y += 50 * k;
-        Ui.Place(speaker, pad + 4 * k, y + 3 * k, 14 * k, 14 * k);
-        Ui.Place(volume, pad + 28 * k, y, inner - 28 * k, 20 * k);
+        PlaceVolume(pad, y + 50 * k, inner, k);
         close.Place(w - 32, 8, 24);
         gear.Place(w - 60, 8, 24);
     }
@@ -738,15 +734,14 @@ class PlayerWindow : Window
         double side = WideCover(w, h);
         PlaceCover(pad, (h - side) / 2, side, side, 10);
         double x = pad + side + 16, inner = w - x - pad;
-        double k = Math.Max(0.8, Math.Min(1.4, Math.Min(inner / 230, h / 170)));
-        double y = (h - 134 * k) / 2;
+        double k = Math.Max(0.8, Math.Min(1.4, Math.Min(inner / 230, h / 190)));
+        double y = (h - 158 * k) / 2;
         PlaceText(title, x, y, inner - 40 * k, 16 * k);
         PlaceText(artist, x, y + 23 * k, inner - 40 * k, 13 * k);
         like.Place(x + inner - 32 * k, y + 5 * k, 32 * k);
         PlaceSeek(x, y + 48 * k, inner, k);
         PlaceButtons(x, y + 84 * k, inner, k, true);
-        Ui.Show(volume, false);
-        Ui.Show(speaker, false);
+        PlaceVolume(x, y + 136 * k, inner, k);
         close.Place(w - 26, 3, 20);
         gear.Place(w - 48, 3, 20);
     }
@@ -754,9 +749,10 @@ class PlayerWindow : Window
     void ArrangeCard(double w, double h, bool hover)
     {
         double pad = 14, inner = w - 2 * pad;
-        double k = Math.Max(0.85, Math.Min(1.4, Math.Min(w / 270, h / 180)));
-        double side = Math.Min(inner * 0.4, h - 2 * pad - 90 * k);
-        double y = (h - side - 90 * k) / 2;
+        double k = Math.Max(0.75, Math.Min(1.4, Math.Min(w / 270, h / 205)));
+        double below = 114 * k;
+        double side = Math.Min(inner * 0.4, h - 20 - below);
+        double y = (h - side - below) / 2;
         PlaceCover(pad, y, side, side, 8);
 
         double x = pad + side + 12, width = w - pad - x;
@@ -770,9 +766,8 @@ class PlayerWindow : Window
 
         y += side + 10 * k;
         PlaceSeek(pad, y, inner, k);
-        PlaceButtons(pad, y + 36 * k, inner, k, true);
-        Ui.Show(volume, false);
-        Ui.Show(speaker, false);
+        PlaceButtons(pad, y + 34 * k, inner, k, true);
+        PlaceVolume(pad, y + 84 * k, inner, k);
         close.Place(w - 26, 3, 20);
         gear.Place(w - 48, 3, 20);
     }
@@ -783,25 +778,31 @@ class PlayerWindow : Window
         PlaceCover(0, 0, side, h, 0);
         double x = side + 14, inner = w - x - 12;
         double k = Math.Max(0.9, Math.Min(1.4, Math.Min(h / 84, inner / 92))); // three buttons must fit
-        bool controls = (hover || paused) && inner > 90;
-        double top = (h - 54 * k) / 2 - 2;
-        PlaceText(title, x, top, inner - (hover ? 40 : 0), 14 * k);
-        PlaceText(artist, x, top + 23 * k, inner, 12.5 * k);
-        Ui.Show(artist, !controls);
-        foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, controls);
-        double size = 30 * k, y = top + 23 * k;
-        previous.Place(x - 6, y, size);
-        toggle.Place(x - 6 + size + 4, y, size);
-        next.Place(x - 6 + 2 * (size + 4), y, size);
+        double size = 30 * k, left = w - 8 - (3 * size + 8);
+        // With enough room the buttons stay on the right of the text. Without it,
+        // they take the artist's line on hover, also on the right.
+        bool beside = left - x >= 138;
+        bool controls = beside || hover || paused;
+        double top = (h - 54 * k) / 2 - 2, line = top + 23 * k;
+        double y = beside ? Math.Max(22, (h - size) / 2 - 2) : line;
+        previous.Place(left, y, size);
+        toggle.Place(left + size + 4, y, size);
+        next.Place(left + 2 * (size + 4), y, size);
         // These two fade out here; let them leave along with their neighbors.
-        shuffle.Place(x - 6, y, size);
-        repeat.Place(x - 6 + 2 * (size + 4), y, size);
-        double vx = x + 3 * (size + 4) + 4;
-        bool showVolume = controls && w - vx > 60;
+        shuffle.Place(left, y, size);
+        repeat.Place(left + 2 * (size + 4), y, size);
+        foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, controls);
+
+        double room = left - x - 8;
+        bool showVolume = controls && room >= 56 && (hover || !beside);
+        double middle = line + (beside ? 9 * k : size / 2);
+        Ui.Place(speaker, x, middle - 6, 12, 12);
+        Ui.Place(volume, x + 18, middle - 10, Math.Max(0, Math.Min(110, room - 18)), 20);
         Ui.Show(volume, showVolume);
         Ui.Show(speaker, showVolume);
-        Ui.Place(speaker, vx, y + size / 2 - 6, 12, 12);
-        Ui.Place(volume, vx + 18, y + size / 2 - 10, Math.Min(90, w - vx - 32), 20);
+        PlaceText(title, x, top, beside ? room : inner - (hover ? 40 : 0), 14 * k);
+        PlaceText(artist, x, line, beside ? room : inner, 12.5 * k);
+        Ui.Show(artist, !(beside ? showVolume : controls));
         Ui.Place(seek, side, h - 12, w - side, 12);
         close.Place(w - 24, 3, 20);
         gear.Place(w - 46, 3, 20);
@@ -829,6 +830,14 @@ class PlayerWindow : Window
         PlaceText(time, x, y + 15 * k, 60 * k, 11 * k);
         PlaceText(total, x + width - 60 * k, y + 15 * k, 60 * k, 11 * k);
         total.TextAlignment = TextAlignment.Right;
+    }
+
+    void PlaceVolume(double x, double y, double width, double k)
+    {
+        Ui.Place(speaker, x + 4 * k, y + 3 * k, 14 * k, 14 * k);
+        Ui.Place(volume, x + 28 * k, y, width - 28 * k, 20 * k);
+        Ui.Show(volume, true);
+        Ui.Show(speaker, true);
     }
 
     void PlaceButtons(double x, double y, double width, double k, bool visible)
