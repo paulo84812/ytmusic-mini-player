@@ -187,12 +187,13 @@ class IconButton : Border
     };
     readonly Viewbox box = new Viewbox();
     readonly bool solid;
-    public bool Outlined; // a line drawing that is only filled while active
+    readonly bool outlined; // a line drawing that is only filled while active
     public event Action Click;
 
-    public IconButton(string data, string tip, bool solid)
+    public IconButton(string data, string tip, bool solid, bool outlined = false)
     {
         this.solid = solid;
+        this.outlined = outlined;
         var canvas = new Canvas { Width = 24, Height = 24 };
         canvas.Children.Add(icon);
         box.Child = canvas;
@@ -234,13 +235,13 @@ class IconButton : Border
     {
         if (data == shownData && active == shownActive) return;
         // The icon pops when it changes, most of all when a song is liked.
-        if (shownData != null) Ui.Scale(pop, Outlined && active ? 0.4 : 0.7, 1, Outlined && active ? 420 : 260, Ui.Spring);
+        if (shownData != null) Ui.Scale(pop, outlined && active ? 0.4 : 0.7, 1, outlined && active ? 420 : 260, Ui.Spring);
         shownData = data;
         shownActive = active;
         icon.Data = Geometry.Parse(data);
         Brush brush = active ? Ui.Accent : solid ? Ui.Dark : Brushes.White;
-        icon.Fill = Outlined && !active ? Brushes.Transparent : brush;
-        icon.Stroke = Outlined ? brush : null;
+        icon.Fill = outlined && !active ? Brushes.Transparent : brush;
+        icon.Stroke = outlined ? brush : null;
         ToolTip = tip;
     }
 
@@ -514,7 +515,7 @@ class PlayerWindow : Window
     readonly IconButton next = new IconButton(Next, "Next", false);
     readonly IconButton shuffle = new IconButton(Shuffle, "Shuffle queue", false);
     readonly IconButton repeat = new IconButton(Repeat, "Repeat", false);
-    readonly IconButton like = new IconButton(Thumb, "Like", false) { Outlined = true };
+    readonly IconButton like = new IconButton(Thumb, "Like", false, true);
     readonly IconButton close = new IconButton(Cross, "Close", false);
     readonly IconButton gear = new IconButton(Sliders, "Settings", false);
     readonly Settings settings = new Settings();
