@@ -393,6 +393,7 @@ class Settings : Popup
     string color = Colors[0];
     int ticksAway;
     public bool Ambient = true;
+    public double ButtonBottom; // of the settings button, from the player's top
     public event Action Changed;
 
     public Settings()
@@ -453,15 +454,18 @@ class Settings : Popup
         Apply();
     }
 
-    /// <summary>Inside a big player; next to a small one, so it stays visible.
+    /// <summary>Under its button in a big player; next to a small one, so it stays visible.
     /// Windows gets the places in order and uses the first that fits the screen.</summary>
-    static CustomPopupPlacement[] Around(Size menu, Size player, Point offset)
+    CustomPopupPlacement[] Around(Size menu, Size player, Point offset)
     {
-        double x = (player.Width - menu.Width) / 2, y = (player.Height - menu.Height) / 2;
-        double gap = 8;
+        double x, y = (player.Height - menu.Height) / 2, gap = 8;
         if (player.Height >= menu.Height * 2.3)
-            return new[] { new CustomPopupPlacement(new Point(x, y), PopupPrimaryAxis.None) };
-        x = player.Width - menu.Width; // below or above the settings button
+        {
+            double scale = player.Height / PlacementTarget.RenderSize.Height;
+            x = player.Width - menu.Width - 8 * scale;
+            return new[] { new CustomPopupPlacement(new Point(x, (ButtonBottom + 6) * scale), PopupPrimaryAxis.None) };
+        }
+        x = player.Width - menu.Width;
         return new[]
         {
             new CustomPopupPlacement(new Point(x, -menu.Height - gap), PopupPrimaryAxis.Horizontal),
@@ -697,7 +701,10 @@ class PlayerWindow : Window
         Ui.Show(close, hover);
         Ui.Show(gear, hover);
 
-        bool tall = h >= 260 && h >= w * 0.95;
+        // Narrow windows switch to tall when about square; big ones sooner, as
+        // their cover would leave much empty space beside the controls.
+        double square = 0.95 - 0.25 * Math.Max(0, Math.Min(1, (w - 300) / 200));
+        bool tall = h >= 260 && h >= w * square;
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
         bool wide = w - WideCover(w, h) - 44 >= 168;
@@ -724,12 +731,13 @@ class PlayerWindow : Window
         else if (roomy && wide) ArrangeWide(w, h);
         else if (roomy) ArrangeCard(w, h, hover);
         else ArrangeSmall(w, h, hover);
+        settings.ButtonBottom = Canvas.GetTop(gear) + gear.Height;
         seek.InvalidateVisual();
     }
 
     void ArrangeTall(double w, double h)
     {
-        double k = Math.Max(0.85, Math.Min(1.5, w / 320));
+        double k = Math.Max(0.85, Math.Min(2.4, Math.Min(w / 320, h / 480)));
         double pad = 16 * k;
         double below = (24 + 20 + 14 + 18 + 18 + 48 + 30) * k;
         double side = Math.Max(40, Math.Min(w - 2 * pad, h - below - 2 * pad));
@@ -737,15 +745,16 @@ class PlayerWindow : Window
         PlaceCover((w - side) / 2, y, side, side, 10 * k);
         y = h - pad - below + 12 * k;
 
-        double inner = w - 2 * pad;
-        PlaceText(title, pad, y, inner - 40 * k, 17 * k);
-        PlaceText(artist, pad, y + 24 * k, inner - 40 * k, 13 * k);
-        like.Place(w - pad - 32 * k, y + 5 * k, 32 * k);
+        // One column, about as wide as the cover when the window is much wider.
+        double inner = Math.Min(w - 2 * pad, Math.Max(side, 300 * k)), left = (w - inner) / 2;
+        PlaceText(title, left, y, inner - 40 * k, 17 * k);
+        PlaceText(artist, left, y + 24 * k, inner - 40 * k, 13 * k);
+        like.Place(left + inner - 32 * k, y + 5 * k, 32 * k);
         y += 50 * k;
-        PlaceSeek(pad, y, inner, k);
+        PlaceSeek(left, y, inner, k);
         y += 34 * k;
-        PlaceButtons(pad, y, inner, k, true);
-        PlaceVolume(pad, y + 50 * k, inner, k);
+        PlaceButtons(left, y, inner, k, true);
+        PlaceVolume(left, y + 50 * k, inner, k);
         close.Place(w - 32, 8, 24);
         gear.Place(w - 60, 8, 24);
     }
@@ -758,7 +767,7 @@ class PlayerWindow : Window
         double side = WideCover(w, h);
         PlaceCover(pad, (h - side) / 2, side, side, 10);
         double x = pad + side + 16, inner = w - x - pad;
-        double k = Math.Max(0.8, Math.Min(1.4, Math.Min(inner / 230, h / 190)));
+        double k = Math.Max(0.8, Math.Min(2.4, Math.Min(inner / 230, h / 190)));
         double y = (h - 158 * k) / 2;
         PlaceText(title, x, y, inner - 40 * k, 16 * k);
         PlaceText(artist, x, y + 23 * k, inner - 40 * k, 13 * k);
@@ -1075,11 +1084,42 @@ class PlayerWindow : Window
     {
         base.OnSourceInitialized(e);
         var handle = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(handle).AddHook(OnMessage);
         // Clicking the player must not take the keyboard from a game
         // (WS_EX_NOACTIVATE), and it stays out of Alt+Tab (WS_EX_TOOLWINDOW).
         SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x08000000 | 0x00000080);
         int round = 2; // rounded corners on Windows 11; ignored on Windows 10
         DwmSetWindowAttribute(handle, 33, ref round, 4);
+    }
+
+    /// <summary>Any size is fine, but not a long strip or a thin tower. Only ever
+    /// shrinks: making one side much smaller takes the other along.</summary>
+    static Size Limit(double w, double h)
+    {
+        h = Math.Min(h, w * 1.75);
+        w = Math.Min(w, Math.Max(520, h * 2.6));
+        return new Size(w, h);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Edges { public int Left, Top, Right, Bottom; }
+
+    IntPtr OnMessage(IntPtr window, int message, IntPtr side, IntPtr data, ref bool handled)
+    {
+        const int Sizing = 0x214;
+        if (message != Sizing) return IntPtr.Zero;
+        var edges = (Edges)Marshal.PtrToStructure(data, typeof(Edges));
+        double scale = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+        Size size = Limit((edges.Right - edges.Left) / scale, (edges.Bottom - edges.Top) / scale);
+        int w = (int)Math.Round(size.Width * scale), h = (int)Math.Round(size.Height * scale);
+        int dragged = side.ToInt32(); // 1 left, 2 right, 3 top, 6 bottom; corners are sums
+        if (dragged == 1 || dragged == 4 || dragged == 7) edges.Left = edges.Right - w;
+        else edges.Right = edges.Left + w;
+        if (dragged == 3 || dragged == 4 || dragged == 5) edges.Top = edges.Bottom - h;
+        else edges.Bottom = edges.Top + h;
+        Marshal.StructureToPtr(edges, data, false);
+        handled = true;
+        return new IntPtr(1);
     }
 
     void KeepOnTop()
@@ -1107,7 +1147,8 @@ class PlayerWindow : Window
             var screens = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
                 SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
             if (w < MinWidth || h < MinHeight || !screens.Contains(new Rect(x, y, w, h))) return;
-            Left = x; Top = y; Width = w; Height = h;
+            Size size = Limit(w, h); // it may be from an earlier version
+            Left = x; Top = y; Width = size.Width; Height = size.Height;
         }
         catch (IOException) { }      // first run
         catch (FormatException) { }

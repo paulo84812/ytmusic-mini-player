@@ -22,7 +22,7 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 
 Click **Open floating player** in the popup, or the red **Floating player** button on the YouTube Music page. It is a real window, not a picture-in-picture video: no title bar, always on top, lit by slowly moving colors from the cover, and clicking it does not take the keyboard from a game.
 
-- Drag it anywhere, and drag any edge to resize it. It remembers its place and size.
+- Drag it anywhere, and drag any edge to resize it. It can be as big as you like; only very long or very thin shapes are held back. It remembers its place and size.
 - Tall shows the big cover, wide puts the cover beside the controls, square-ish puts the controls below a smaller cover, and small is a strip with the song and small buttons.
 - Scroll over it to change the volume.
 - The settings button on hover (or a right-click) changes the button color and turns the ambient light on or off.
