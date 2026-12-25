@@ -98,7 +98,7 @@ class Bar : FrameworkElement
     static readonly Brush Track = Ui.Freeze(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)));
     public event Action<double, bool> Moved; // value 0-1, and whether the drag ended
     public bool Dragging { get; private set; }
-    public bool Square; // no rounding, for the line along the window's edge
+    public double Edge; // 0: a rounded slider, 1: a plain line along the bottom edge
     double value;
 
     // What is drawn follows these, so they can be animated.
@@ -131,12 +131,12 @@ class Bar : FrameworkElement
         double grow = (double)GetValue(GrowProperty), fill = (double)GetValue(FillProperty);
         double w = ActualWidth, h = ActualHeight;
         double thick = 4 + 2 * grow;
-        double y = Square ? h - thick : (h - thick) / 2;
-        double r = Square ? 0 : thick / 2;
+        double y = (h - thick) / 2 * (1 + Edge);
+        double r = thick / 2 * (1 - Edge);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // takes the mouse
         dc.DrawRoundedRectangle(Track, null, new Rect(0, y, w, thick), r, r);
         if (fill > 0) dc.DrawRoundedRectangle(Brushes.White, null, new Rect(0, y, w * fill, thick), r, r);
-        if (grow > 0 && !Square)
+        if (grow > 0 && Edge < 0.5)
             dc.DrawEllipse(Brushes.White, null, new Point(Math.Max(6, Math.Min(w - 6, w * fill)), h / 2), 6 * grow, 6 * grow);
     }
 
@@ -248,8 +248,8 @@ class IconButton : Border
     public void Place(double x, double y, double size)
     {
         Ui.Place(this, x, y, size, size);
-        CornerRadius = new CornerRadius(size / 2);
-        box.Margin = new Thickness(size * 0.2);
+        CornerRadius = new CornerRadius(Width / 2);
+        box.Margin = new Thickness(Width * 0.2);
     }
 }
 
@@ -262,8 +262,34 @@ static class Ui
 
     public static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
 
+    // When the layout changes, elements glide from where they were: until Morph
+    // reaches 1, Place puts them between their old place and the new one.
+    public static double Morph = 1;
+    static readonly Dictionary<FrameworkElement, Rect> OldPlaces = new Dictionary<FrameworkElement, Rect>();
+
+    /// <summary>Remembers where the visible elements are now. Hidden ones just
+    /// fade in at their new place.</summary>
+    public static void StartMorph(IEnumerable<FrameworkElement> elements)
+    {
+        OldPlaces.Clear();
+        foreach (var e in elements)
+            if (IsShown(e) && !double.IsNaN(Canvas.GetLeft(e)))
+                OldPlaces[e] = new Rect(Canvas.GetLeft(e), Canvas.GetTop(e), e.Width, e.Height);
+        Morph = 0;
+    }
+
+    public static double Blend(double from, double to) { return from + (to - from) * Morph; }
+
     public static void Place(FrameworkElement e, double x, double y, double w, double h)
     {
+        Rect old;
+        if (Morph < 1 && OldPlaces.TryGetValue(e, out old))
+        {
+            x = Blend(old.X, x);
+            y = Blend(old.Y, y);
+            w = Blend(old.Width, w);
+            h = Blend(old.Height, h);
+        }
         Canvas.SetLeft(e, x);
         Canvas.SetTop(e, y);
         e.Width = Math.Max(0, w);
@@ -502,6 +528,14 @@ class PlayerWindow : Window
     readonly Border cover = new Border(), oldCover = new Border();
     readonly ScaleTransform coverScale = new ScaleTransform();
     double coverSize = 1;
+    int layout = -1;
+    double oldRadius, oldEdge, coverRadius;
+    static readonly DependencyProperty MorphProperty = DependencyProperty.Register("Morph", typeof(double), typeof(PlayerWindow),
+        new PropertyMetadata(1.0, delegate(DependencyObject window, DependencyPropertyChangedEventArgs e)
+        {
+            Ui.Morph = (double)e.NewValue;
+            ((PlayerWindow)window).Arrange();
+        }));
     int direction = 1; // new songs slide in from the right, or the left after Previous
     readonly TextBlock title = Label(FontWeights.Bold, Brushes.White);
     readonly TextBlock artist = Label(FontWeights.Normal, Ui.Soft);
@@ -622,6 +656,8 @@ class PlayerWindow : Window
 
     // ---- Layout -------------------------------------------------------------
 
+    const double TallVolume = 1.45; // from this height, relative to the width, tall has a volume bar
+
     /// <summary>Tall: like Spotify's mini player. Wide: cover on the left with
     /// everything beside it. Small: controls replace the artist on hover.</summary>
     void Arrange()
@@ -637,7 +673,18 @@ class PlayerWindow : Window
 
         bool tall = h >= 260 && h >= w * 0.95;
         bool roomy = tall || h >= 150;
-        seek.Square = !roomy;
+        int newLayout = tall ? (h >= w * TallVolume ? 3 : 2) : roomy ? 1 : 0;
+        if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
+        {
+            var parts = new List<FrameworkElement>();
+            foreach (FrameworkElement e in root.Children) if (e != ambient) parts.Add(e);
+            Ui.StartMorph(parts);
+            oldRadius = coverRadius;
+            oldEdge = seek.Edge;
+            Ui.Animate(this, MorphProperty, 0, 1, 340);
+        }
+        layout = newLayout;
+        seek.Edge = Ui.Blend(oldEdge, roomy ? 0 : 1);
         // The cover sinks back a little while paused.
         double size = paused && roomy ? 0.93 : 1;
         if (size != coverSize) Ui.Scale(coverScale, null, coverSize = size, 380, Ui.Spring);
@@ -655,11 +702,11 @@ class PlayerWindow : Window
     {
         double k = Math.Max(0.85, Math.Min(1.5, w / 320));
         double pad = 16 * k;
-        bool showVolume = h >= w * 1.45;
+        bool showVolume = h >= w * TallVolume;
         double below = (24 + 20 + 14 + 18 + 18 + 48 + (showVolume ? 30 : 0)) * k;
         double side = Math.Max(40, Math.Min(w - 2 * pad, h - below - 2 * pad));
         double y = pad + Math.Max(0, (h - below - 2 * pad - side) / 2);
-        PlaceCover((w - side) / 2, y, side, 10 * k);
+        PlaceCover((w - side) / 2, y, side, side, 10 * k);
         y = h - pad - below + 12 * k;
 
         double inner = w - 2 * pad;
@@ -683,7 +730,7 @@ class PlayerWindow : Window
     {
         double pad = 14;
         double side = Math.Min(h - 2 * pad, w * 0.42);
-        PlaceCover(pad, (h - side) / 2, side, 10);
+        PlaceCover(pad, (h - side) / 2, side, side, 10);
         double x = pad + side + 16, inner = w - x - pad;
         double k = Math.Max(0.8, Math.Min(1.4, Math.Min(inner / 230, h / 170)));
         double y = (h - 134 * k) / 2;
@@ -701,8 +748,7 @@ class PlayerWindow : Window
     void ArrangeSmall(double w, double h, bool hover)
     {
         double side = Math.Min(h, w * 0.4);
-        PlaceCover(0, 0, side, 0);
-        cover.Height = oldCover.Height = h;
+        PlaceCover(0, 0, side, h, 0);
         double x = side + 14, inner = w - x - 12;
         double k = Math.Max(0.9, Math.Min(1.4, h / 84));
         bool controls = (hover || paused) && inner > 90;
@@ -715,6 +761,9 @@ class PlayerWindow : Window
         previous.Place(x - 6, y, size);
         toggle.Place(x - 6 + size + 4, y, size);
         next.Place(x - 6 + 2 * (size + 4), y, size);
+        // These two fade out here; let them leave along with their neighbors.
+        shuffle.Place(x - 6, y, size);
+        repeat.Place(x - 6 + 2 * (size + 4), y, size);
         double vx = x + 3 * (size + 4) + 4;
         bool showVolume = controls && w - vx > 60;
         Ui.Show(volume, showVolume);
@@ -726,19 +775,20 @@ class PlayerWindow : Window
         gear.Place(w - 46, 3, 20);
     }
 
-    void PlaceCover(double x, double y, double side, double radius)
+    void PlaceCover(double x, double y, double w, double h, double radius)
     {
+        coverRadius = Ui.Blend(oldRadius, radius);
         foreach (var e in new[] { cover, oldCover })
         {
-            Ui.Place(e, x, y, side, side);
-            e.CornerRadius = new CornerRadius(radius);
+            Ui.Place(e, x, y, w, h);
+            e.CornerRadius = new CornerRadius(coverRadius);
         }
     }
 
     static void PlaceText(TextBlock text, double x, double y, double width, double size)
     {
         Ui.Place(text, x, y, width, size * 1.45);
-        text.FontSize = size;
+        text.FontSize = Math.Max(1, text.Height / 1.45); // also between two sizes
     }
 
     void PlaceSeek(double x, double y, double width, double k)
