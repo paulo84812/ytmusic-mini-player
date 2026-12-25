@@ -56,4 +56,4 @@ This is an unofficial project, not affiliated with YouTube or Google.
 
 ## License
 
-[MIT](LICENSE)
+[PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share it for noncommercial purposes, but not sell it. Suggestions and pull requests are welcome.
