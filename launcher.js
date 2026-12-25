@@ -11,7 +11,7 @@
   button.style.cssText = `
     position: fixed; right: 24px; bottom: 88px; z-index: 9999;
     padding: 10px 16px; border: 0; border-radius: 20px;
-    background: #ff6b4a; color: #17120f; cursor: pointer;
+    background: #e0192d; color: #fff; cursor: pointer;
     font: 600 13px system-ui, sans-serif;
   `;
   button.addEventListener('click', async () => {

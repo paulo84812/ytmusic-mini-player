@@ -56,7 +56,7 @@
     $('repeat').classList.toggle('active', repeat !== 'off');
     $('repeat').title = `Repeat: ${repeat}`;
     $('repeat').setAttribute('aria-label', `Repeat: ${repeat}`);
-    $('repeat-one').hidden = repeat !== 'one';
+    $('repeat-one').style.display = repeat === 'one' ? '' : 'none';
   }
 
   async function run(action, value) {

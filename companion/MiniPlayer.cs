@@ -15,6 +15,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -52,10 +53,8 @@ static class Program
                 int length = BitConverter.ToInt32(ReadExactly(input, 4), 0);
                 string text = Encoding.UTF8.GetString(ReadExactly(input, length));
                 var message = Json.DeserializeObject(text) as Dictionary<string, object>;
-                object state, log;
-                if (message == null) continue;
-                if (message.TryGetValue("log", out log)) Log(log as string);
-                if (!message.TryGetValue("state", out state)) continue;
+                object state;
+                if (message == null || !message.TryGetValue("state", out state)) continue;
                 window.Dispatcher.BeginInvoke(new Action(delegate
                 {
                     window.SetState(state as Dictionary<string, object>);
@@ -65,18 +64,6 @@ static class Program
         catch (EndOfStreamException) { } // Chrome or the extension closed
         catch (IOException) { }
         window.Dispatcher.BeginInvoke(new Action(window.Close));
-    }
-
-    static void Log(string text)
-    {
-        string file = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log.txt");
-        try
-        {
-            if (File.Exists(file) && new FileInfo(file).Length > 200000) File.Delete(file);
-            File.AppendAllText(file, DateTime.Now.ToString("s") + " " + text + Environment.NewLine);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     static byte[] ReadExactly(Stream input, int count)
@@ -176,9 +163,17 @@ class Bar : FrameworkElement
 class IconButton : Border
 {
     static readonly Brush Hover = Ui.Freeze(new SolidColorBrush(Color.FromArgb(45, 255, 255, 255)));
-    readonly Path icon = new Path { Stretch = Stretch.None };
+    readonly Path icon = new Path
+    {
+        Stretch = Stretch.None,
+        StrokeThickness = 1.9,
+        StrokeLineJoin = PenLineJoin.Round,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+    };
     readonly Viewbox box = new Viewbox();
     readonly bool solid;
+    public bool Outlined; // a line drawing that is only filled while active
     public event Action Click;
 
     public IconButton(string data, string tip, bool solid)
@@ -208,7 +203,9 @@ class IconButton : Border
     public void Set(string data, string tip, bool active)
     {
         icon.Data = Geometry.Parse(data);
-        icon.Fill = active ? Ui.Accent : solid ? Ui.Dark : Brushes.White;
+        Brush brush = active ? Ui.Accent : solid ? Ui.Dark : Brushes.White;
+        icon.Fill = Outlined && !active ? Brushes.Transparent : brush;
+        icon.Stroke = Outlined ? brush : null;
         ToolTip = tip;
     }
 
@@ -222,7 +219,8 @@ class IconButton : Border
 
 static class Ui
 {
-    public static readonly Brush Accent = Freeze(new SolidColorBrush(Color.FromRgb(255, 107, 74)));
+    /// <summary>Not frozen: changing its color repaints everything that uses it.</summary>
+    public static readonly SolidColorBrush Accent = new SolidColorBrush(Color.FromRgb(255, 48, 64));
     public static readonly Brush Dark = Freeze(new SolidColorBrush(Color.FromRgb(23, 18, 15)));
     public static readonly Brush Soft = Freeze(new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)));
 
@@ -242,6 +240,131 @@ static class Ui
     }
 }
 
+/// <summary>The small settings menu: button color and ambient light.</summary>
+class Settings : Popup
+{
+    static readonly string[] Colors = { "#FF3040", "#FF7A2F", "#FFC93C", "#1ED760", "#3EA6FF", "#A974FF", "#FF6FB5" };
+    static readonly string File = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
+    readonly List<Border> swatches = new List<Border>();
+    readonly Border track = new Border { Width = 36, Height = 20, CornerRadius = new CornerRadius(10), Cursor = Cursors.Hand };
+    readonly Border knob = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = Brushes.White, Margin = new Thickness(3, 0, 3, 0) };
+    string color = Colors[0];
+    int ticksAway;
+    public bool Ambient = true;
+    public event Action Changed;
+
+    public Settings()
+    {
+        AllowsTransparency = true;
+        Placement = PlacementMode.Center;
+        PopupAnimation = PopupAnimation.Fade;
+
+        var colors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, -4, 14) };
+        foreach (string item in Colors)
+        {
+            string picked = item;
+            var swatch = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(2),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Margin = new Thickness(2),
+                    Background = Ui.Freeze(new SolidColorBrush(Parse(item))),
+                },
+                Tag = item,
+            };
+            swatch.MouseLeftButtonUp += delegate { color = picked; Apply(); Save(); };
+            swatches.Add(swatch);
+            colors.Children.Add(swatch);
+        }
+
+        track.Child = knob;
+        DockPanel.SetDock(track, Dock.Right);
+        var light = new DockPanel { Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        light.Children.Add(track);
+        light.Children.Add(Text("Ambient light"));
+        light.MouseLeftButtonUp += delegate { Ambient = !Ambient; Apply(); Save(); };
+
+        var rows = new StackPanel();
+        rows.Children.Add(Text("Color"));
+        rows.Children.Add(colors);
+        rows.Children.Add(light);
+        Child = new Border
+        {
+            Background = Ui.Freeze(new SolidColorBrush(Color.FromRgb(34, 32, 32))),
+            BorderBrush = Ui.Freeze(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255))),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 12, 14, 14),
+            Child = rows,
+        };
+        Load();
+        Apply();
+    }
+
+    public void Toggle()
+    {
+        ticksAway = 0;
+        IsOpen = !IsOpen;
+    }
+
+    /// <summary>Called twice a second: closes the menu 2 s after the mouse left.</summary>
+    public void CloseWhenLeft(bool overPlayer)
+    {
+        ticksAway = overPlayer || Child.IsMouseOver ? 0 : ticksAway + 1;
+        if (IsOpen && ticksAway >= 4) IsOpen = false;
+    }
+
+    static Color Parse(string value) { return (Color)ColorConverter.ConvertFromString(value); }
+
+    static TextBlock Text(string value)
+    {
+        return new TextBlock
+        {
+            Text = value,
+            Foreground = Brushes.White,
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
+
+    void Apply()
+    {
+        Ui.Accent.Color = Parse(color);
+        foreach (var swatch in swatches)
+            swatch.BorderBrush = color.Equals(swatch.Tag) ? Brushes.White : Brushes.Transparent;
+        track.Background = Ambient ? (Brush)Ui.Accent : Brushes.Gray;
+        knob.HorizontalAlignment = Ambient ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        if (Changed != null) Changed();
+    }
+
+    void Load()
+    {
+        try
+        {
+            string[] saved = System.IO.File.ReadAllText(File).Split(' ');
+            if (Array.IndexOf(Colors, saved[0]) >= 0) color = saved[0];
+            Ambient = saved.Length < 2 || saved[1] != "off";
+        }
+        catch (IOException) { } // nothing changed yet
+    }
+
+    void Save()
+    {
+        try { System.IO.File.WriteAllText(File, color + (Ambient ? " on" : " off")); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
 class PlayerWindow : Window
 {
     const string Play = "M8 5v14l11-7z";
@@ -250,7 +373,9 @@ class PlayerWindow : Window
     const string Previous = "M6 6h2v12H6zM9.5 12l8.5 6V6z";
     const string Shuffle = "M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.500l2 2V4zM14.8 13.4l-1.4 1.4 3.1 3.2-2 2H20v-5.500l-2 2z";
     const string Repeat = "M7 7h10v3l4-4-4-4v3H5v6h2zM17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
-    const string Heart = "M12 21l-1.500-1.300C5.400 15.100 2 12.100 2 8.500 2 5.400 4.400 3 7.500 3c1.700 0 3.400.8 4.500 2.100C13.100 3.800 14.800 3 16.500 3 19.600 3 22 5.400 22 8.500c0 3.600-3.400 6.600-8.500 11.200z";
+    const string RepeatOne = Repeat + "M13 15V9h-1l-2 1v1h1.5v4z";
+    const string Thumb = "M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2.76a2 2 0 0 0 1.79 -1.11L12 2a3.13 3.13 0 0 1 3 3.88z";
+    const string Sliders = "M3 17v2h6v-2zM3 5v2h10V5zM13 21v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zM21 13v-2H11v2zM15 9h2V7h4V5h-4V3h-2z";
     const string Cross = "M19 6.4L17.6 5 12 10.6 6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12z";
     const string Speaker = "M3 9v6h4l5 5V4L7 9zM16.500 12A4.500 4.500 0 0 0 14 8v8a4.500 4.500 0 0 0 2.500-4z";
 
@@ -271,8 +396,10 @@ class PlayerWindow : Window
     readonly IconButton next = new IconButton(Next, "Next", false);
     readonly IconButton shuffle = new IconButton(Shuffle, "Shuffle queue", false);
     readonly IconButton repeat = new IconButton(Repeat, "Repeat", false);
-    readonly IconButton like = new IconButton(Heart, "Like", false);
+    readonly IconButton like = new IconButton(Thumb, "Like", false) { Outlined = true };
     readonly IconButton close = new IconButton(Cross, "Close", false);
+    readonly IconButton gear = new IconButton(Sliders, "Settings", false);
+    readonly Settings settings = new Settings();
     readonly string settingsFile = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "window.txt");
 
     bool hasSong, paused = true;
@@ -317,7 +444,7 @@ class PlayerWindow : Window
         Drift(light1, 1, 11, 17);
         Drift(light2, -1, 13, 19);
         foreach (UIElement e in new UIElement[] { light1, light2, shade, cover, title, artist, time, total,
-            speaker, volume, shuffle, previous, toggle, next, repeat, like, seek, close })
+            speaker, volume, shuffle, previous, toggle, next, repeat, like, seek, gear, close })
             root.Children.Add(e);
         Content = root;
 
@@ -328,6 +455,13 @@ class PlayerWindow : Window
         repeat.Click += delegate { Program.Send("repeat", 0); };
         like.Click += delegate { Program.Send("like", 0); };
         close.Click += Close;
+        gear.Click += settings.Toggle;
+        settings.PlacementTarget = this;
+        settings.Changed += Arrange;
+        // Also on right-click, for when the player is tiny.
+        MouseRightButtonUp += delegate { settings.Toggle(); };
+        PreviewMouseLeftButtonDown += delegate { if (!gear.IsMouseOver) settings.IsOpen = false; };
+        Closing += delegate { settings.IsOpen = false; };
         seek.Moved += delegate(double v, bool done)
         {
             position = v * duration;
@@ -350,7 +484,7 @@ class PlayerWindow : Window
         Closing += delegate { SavePlace(); };
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        timer.Tick += delegate { ShowTime(); KeepOnTop(); };
+        timer.Tick += delegate { ShowTime(); KeepOnTop(); settings.CloseWhenLeft(IsMouseOver); };
         timer.Start();
         SetState(null);
     }
@@ -373,7 +507,9 @@ class PlayerWindow : Window
         Ui.Place(light1, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
         Ui.Place(light2, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
         Ui.Place(shade, 0, 0, w, h);
+        foreach (UIElement e in new UIElement[] { light1, light2, shade }) Ui.Show(e, settings.Ambient);
         Ui.Show(close, hover);
+        Ui.Show(gear, hover);
 
         bool tall = h >= 260 && h >= w * 0.95;
         bool roomy = tall || h >= 150;
@@ -412,6 +548,7 @@ class PlayerWindow : Window
         Ui.Place(speaker, pad + 4 * k, y + 3 * k, 14 * k, 14 * k);
         Ui.Place(volume, pad + 28 * k, y, inner - 28 * k, 20 * k);
         close.Place(w - 32, 8, 24);
+        gear.Place(w - 60, 8, 24);
     }
 
     void ArrangeWide(double w, double h)
@@ -429,7 +566,8 @@ class PlayerWindow : Window
         PlaceButtons(x, y + 84 * k, inner, k, true);
         Ui.Show(volume, false);
         Ui.Show(speaker, false);
-        close.Place(w - 28, 4, 22);
+        close.Place(w - 26, 3, 20);
+        gear.Place(w - 48, 3, 20);
     }
 
     void ArrangeSmall(double w, double h, bool hover)
@@ -441,7 +579,7 @@ class PlayerWindow : Window
         double k = Math.Max(0.9, Math.Min(1.4, h / 84));
         bool controls = (hover || paused) && inner > 90;
         double top = (h - 54 * k) / 2 - 2;
-        PlaceText(title, x, top, inner - (hover ? 20 : 0), 14 * k);
+        PlaceText(title, x, top, inner - (hover ? 40 : 0), 14 * k);
         PlaceText(artist, x, top + 23 * k, inner, 12.5 * k);
         Ui.Show(artist, !controls);
         foreach (UIElement e in new UIElement[] { previous, toggle, next }) Ui.Show(e, controls);
@@ -457,6 +595,7 @@ class PlayerWindow : Window
         Ui.Place(volume, vx + 18, y + size / 2 - 10, Math.Min(90, w - vx - 32), 20);
         Ui.Place(seek, side, h - 12, w - side, 12);
         close.Place(w - 24, 3, 20);
+        gear.Place(w - 46, 3, 20);
     }
 
     void PlaceCover(double x, double y, double side, double radius)
@@ -528,12 +667,12 @@ class PlayerWindow : Window
             if (!volume.Dragging) level = Number(state, "volume");
             volume.Show(level / 100);
             string mode = Text(state, "repeat");
-            repeat.Set(Repeat, mode == "ONE" ? "Repeat: one" : mode == "ALL" ? "Repeat: all" : "Repeat: off",
+            repeat.Set(mode == "ONE" ? RepeatOne : Repeat, mode == "ONE" ? "Repeat: one" : mode == "ALL" ? "Repeat: all" : "Repeat: off",
                 mode == "ONE" || mode == "ALL");
             object shuffled;
             state.TryGetValue("shuffled", out shuffled);
             bool liked = true.Equals(state["liked"]);
-            like.Set(Heart, liked ? "Unlike" : "Like", liked);
+            like.Set(Thumb, liked ? "Unlike" : "Like", liked);
             shuffle.Set(Shuffle, "Shuffle queue", true.Equals(shuffled));
         }
         LoadCover(hasSong ? Text(state, "artwork") : "");
@@ -685,6 +824,7 @@ class PlayerWindow : Window
 
     void KeepOnTop()
     {
+        if (settings.IsOpen) return; // or the player would cover its own menu
         // Some borderless games also mark themselves topmost: go above them again.
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero) SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);

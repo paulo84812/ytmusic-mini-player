@@ -4,7 +4,8 @@
   --text: #f6efe9;
   --muted: #b3a59b;
   --track: #40352e;
-  --accent: #ff6b4a;
+  --accent: #ff3040;
+  --button: #e0192d;
 }
 
 * { box-sizing: border-box; }
@@ -94,15 +95,10 @@ input[type="range"] {
   border-radius: 50%;
 }
 .controls button:hover, #like:hover { background: var(--track); }
-#toggle, #toggle:hover { padding: 12px; background: var(--accent); color: var(--bg); }
+#toggle, #toggle:hover { padding: 12px; background: var(--button); color: #fff; }
 .active { color: var(--accent); }
-#repeat-one {
-  position: absolute;
-  right: 4px;
-  bottom: 2px;
-  font-size: 10px;
-  font-weight: 700;
-}
+#like path { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; }
+#like.active path { fill: currentColor; }
 
 .bottom { display: flex; align-items: center; gap: 8px; }
 .speaker { flex: none; margin-left: 8px; color: var(--muted); }
@@ -114,7 +110,7 @@ footer { padding: 0 16px 16px; }
 #launch, #float {
   padding: 9px 16px;
   border-radius: 18px;
-  background: var(--accent);
-  color: var(--bg);
+  background: var(--button);
+  color: #fff;
   font-weight: 600;
 }

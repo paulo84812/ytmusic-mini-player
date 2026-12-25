@@ -20,11 +20,12 @@ The audio plays in a normal YouTube Music tab, so one has to stay open. It can b
 
 ## Floating player
 
-Click **Open floating player** in the popup, or the orange **Floating player** button on the YouTube Music page. It is a real window, not a picture-in-picture video: no title bar, always on top, lit by slowly moving colors from the cover, and clicking it does not take the keyboard from a game.
+Click **Open floating player** in the popup, or the red **Floating player** button on the YouTube Music page. It is a real window, not a picture-in-picture video: no title bar, always on top, lit by slowly moving colors from the cover, and clicking it does not take the keyboard from a game.
 
 - Drag it anywhere, and drag any edge to resize it. It remembers its place and size.
 - Tall shows the big cover, wide puts the cover beside the controls, and small shows only the song, with controls on hover.
 - Scroll over it to change the volume.
+- The settings button on hover (or a right-click) changes the button color and turns the ambient light on or off.
 - It stays open when the YouTube Music tab is refreshed or closed. It closes with its X, with Chrome, or when the extension is reloaded.
 
 Chrome cannot open such a window itself, so `companion/MiniPlayer.cs` provides it. `install.cmd` builds it with the compiler included in Windows and registers it for this extension only. Run `install.cmd` again if you move this folder or change that file; `uninstall.cmd` disconnects it.
@@ -44,7 +45,7 @@ Change them at `chrome://extensions/shortcuts`. Set a shortcut to **Global** the
 
 ## Permissions
 
-The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves its own place and size, plus `companion/bin/log.txt`: a short record of the page's buttons and the song title when you press one, kept on this computer to help fix layout problems.
+The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves only its own place, size and settings.
 
 ## If something stops working
 

@@ -47,7 +47,6 @@ async function handleAction(action, value) {
     return;
   }
   try {
-    if (PAGE_BUTTONS.includes(action)) logButton(tab.id, action);
     const state = await controlTab(tab.id, action, value);
     port?.postMessage({ state });
     // The page applies most actions late.
@@ -55,62 +54,6 @@ async function handleAction(action, value) {
     setTimeout(updatePlayer, 600);
   } catch (err) {
     console.warn('Could not control YouTube Music:', err);
-  }
-}
-
-const PAGE_BUTTONS = ['next', 'previous', 'shuffle', 'repeat', 'like'];
-
-/**
- * Writes what the page's buttons look like before and after a press to
- * companion/bin/log.txt on this computer, to track down layout differences.
- */
-async function logButton(tabId, action) {
-  const describe = () => {
-    const wanted = /^(next|previous|turn|shuffle|repeat|like|unlike|remove like|play|pause)\b/i;
-    const deep = (node) =>
-      [...node.querySelectorAll('*')].flatMap((el) => [
-        ...(el.matches('button, [role="button"], [aria-pressed]') ? [el] : []),
-        ...(el.shadowRoot ? deep(el.shadowRoot) : []),
-      ]);
-    const path = (el) => {
-      const names = [];
-      for (let e = el; e && names.length < 7; e = e.parentNode ?? e.host) {
-        if (e.localName) names.push(e.localName + (e.id ? `#${e.id}` : ''));
-        else if (e.host) names.push('SHADOW');
-      }
-      return names.join('<');
-    };
-    // Visible ones first, from the bottom up: that is where the player sits.
-    const order = (el) =>
-      (el.checkVisibility({ visibilityProperty: true }) ? 1e6 : 0) + el.getBoundingClientRect().y;
-    const all = deep(document).sort((a, b) => order(b) - order(a));
-    const buttons = all.flatMap((el) => {
-      const label = (el.getAttribute('aria-label') || el.title || el.textContent).trim();
-      // Leave out "Play <song>" and the like: only the player's own controls.
-      if (!wanted.test(label) || /^(play|pause) ./i.test(label)) return [];
-      const { x, y } = el.getBoundingClientRect();
-      const shown = el.checkVisibility({ visibilityProperty: true }) ? 'visible' : 'hidden';
-      return [`${shown} "${label.slice(0, 40)}" pressed=${el.getAttribute('aria-pressed')} ` +
-        `at ${Math.round(x)},${Math.round(y)} ${path(el)}`];
-    });
-    return {
-      page: document.visibilityState,
-      bar: Boolean(document.querySelector('ytmusic-player-bar')),
-      title: navigator.mediaSession?.metadata?.title,
-      buttons: buttons.slice(0, 40),
-    };
-  };  const look = async () => {
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId }, world: 'MAIN', func: describe,
-    });
-    return injection?.result;
-  };
-  try {
-    const before = await look();
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    port?.postMessage({ log: JSON.stringify({ action, tabId, before, after: await look() }) });
-  } catch (err) {
-    port?.postMessage({ log: `${action}: ${err.message}` });
   }
 }
 
