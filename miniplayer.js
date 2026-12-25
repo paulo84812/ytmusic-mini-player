@@ -3,7 +3,7 @@
 // Chrome only allows that window to open from a click inside the page.
 
 (() => {
-  const VERSION = '1.3.0'; // keep equal to manifest.json
+  const VERSION = '1.4.0'; // keep equal to manifest.json
   if (!window.documentPictureInPicture) return;
   if (window.ytmMiniPlayer?.version === VERSION) return;
   // An older copy is still in this page (the extension was just updated).
@@ -16,31 +16,47 @@
     play: 'M8 5v14l11-7z',
     pause: 'M6 5h4v14H6zm8 0h4v14h-4z',
     next: 'm6 18 8.500-6L6 6zM16 6v12h2V6z',
-    volume: 'M3 9v6h4l5 5V4L7 9zm13.500 3A4.500 4.500 0 0 0 14 8v8a4.500 4.500 0 0 0 2.500-4z',
   };
 
+  // While music plays only the cover, song and a thin progress line show.
+  // Controls replace the artist line on hover, keyboard focus or pause.
   const CSS = `
     * { box-sizing: border-box; }
     html { color-scheme: dark; }
     body {
-      display: flex; flex-direction: column; justify-content: center; gap: 6px;
-      height: 100vh; margin: 0; padding: 8px 12px; overflow: hidden;
-      background: #17120f; color: #f6efe9; font: 13px/1.300 system-ui, sans-serif;
+      display: flex; height: 100vh; margin: 0; overflow: hidden;
+      background: #17120f; color: #f6efe9; font: 13px/1.35 system-ui, sans-serif;
+      user-select: none;
     }
-    .row { display: flex; align-items: center; gap: 8px; }
-    .art { flex: none; width: 48px; height: 48px; border-radius: 5px; object-fit: cover; background: #40352e; }
-    .text { flex: 1; min-width: 0; }
-    .text div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .title { font-weight: 600; }
-    .artist, .time { color: #b3a59b; font-size: 12px; }
-    .time { flex: none; font-variant-numeric: tabular-nums; }
+    .art { flex: none; width: min(100vh, 40vw); height: 100vh; object-fit: cover; background: #2a221d; }
+    .art:not([src]) { visibility: hidden; width: 0; }
+    .info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 14px 4px; }
+    .title, .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .title { font-size: 14px; font-weight: 600; }
+    .swap { display: grid; align-items: center; height: 34px; }
+    .swap > * { grid-area: 1 / 1; min-width: 0; transition: opacity .15s; }
+    .artist { align-self: start; color: #b3a59b; pointer-events: none; }
+    .controls { display: flex; align-items: center; gap: 2px; margin-left: -6px; opacity: 0; }
+    body:is(:hover, .paused, :has(:focus-visible)) .controls { opacity: 1; }
+    body:is(:hover, .paused, :has(:focus-visible)) .artist { opacity: 0; }
+    body.empty .artist { opacity: 1; padding-left: 104px; align-self: center; }
+    body.empty :is(.volume, .time, .seek) { display: none; }
+    .time { margin-left: auto; color: #b3a59b; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     button { flex: none; padding: 5px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
     button:hover { background: #40352e; }
-    button.main, button.main:hover { background: #ff6b4a; color: #17120f; }
-    button:focus-visible, input:focus-visible { outline: 2px solid #ff6b4a; outline-offset: 1px; }
-    svg { display: block; flex: none; width: 20px; height: 20px; fill: currentColor; }
-    input { flex: 1; min-width: 0; height: 14px; margin: 0; accent-color: #ff6b4a; cursor: pointer; }
-    input.volume { flex: 0 1 70px; }
+    :focus-visible { outline: 2px solid #ff6b4a; outline-offset: -2px; }
+    svg { display: block; width: 20px; height: 20px; fill: currentColor; }
+    input { appearance: none; margin: 0; background: none; cursor: pointer; }
+    input::-webkit-slider-runnable-track {
+      height: var(--h, 3px); border-radius: var(--r, 2px);
+      background: linear-gradient(to right, var(--fill, #f6efe9) var(--p, 0%), #40352e var(--p, 0%));
+    }
+    input::-webkit-slider-thumb { appearance: none; width: 10px; height: var(--h, 3px); background: none; }
+    .volume { flex: 0 1 56px; min-width: 0; height: 20px; margin-left: 6px; }
+    .seek { --fill: #ff6b4a; --r: 0; position: fixed; inset: auto 0 0; width: 100%; height: 12px; display: flex; align-items: flex-end; }
+    body:hover .seek { --h: 6px; }
+    @media (max-width: 300px) { .time { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .swap > * { transition: none; } }
   `;
 
   // The page blocks innerHTML (Trusted Types), so elements are built by hand.
@@ -88,28 +104,38 @@
     toggle.className = 'main';
     const time = make(doc, 'span', { className: 'time' });
     const seek = make(doc, 'input', {
-      type: 'range', min: 0, max: 0, value: 0, ariaLabel: 'Seek',
-      oninput: () => { seeking = true; },
+      className: 'seek', type: 'range', min: 0, max: 0, value: 0, ariaLabel: 'Seek',
+      oninput: () => { seeking = true; fill(seek); },
       onchange: () => { seeking = false; act('seek', Number(seek.value)); },
     });
     const volume = make(doc, 'input', {
       className: 'volume', type: 'range', min: 0, max: 100, ariaLabel: 'Volume',
-      oninput: () => ytmPageControl('volume', Number(volume.value)),
+      oninput: () => { ytmPageControl('volume', Number(volume.value)); fill(volume); },
     });
 
     doc.body.append(
-      make(doc, 'div', { className: 'row' },
-        art,
-        make(doc, 'div', { className: 'text' }, title, artist),
-        iconButton(doc, 'previous', 'Previous', () => act('previous')),
-        toggle,
-        iconButton(doc, 'next', 'Next', () => act('next'))),
-      make(doc, 'div', { className: 'row' }, time, seek, icon(doc, 'volume'), volume),
+      art,
+      make(doc, 'div', { className: 'info' },
+        title,
+        make(doc, 'div', { className: 'swap' },
+          artist,
+          make(doc, 'div', { className: 'controls' },
+            iconButton(doc, 'previous', 'Previous', () => act('previous')),
+            toggle,
+            iconButton(doc, 'next', 'Next', () => act('next')),
+            volume,
+            time))),
+      seek,
     );
+
+    const fill = (input) =>
+      input.style.setProperty('--p', `${(input.value / (input.max || 1)) * 100}%`);
 
     function render(state) {
       title.textContent = title.title = state?.title ?? 'Nothing is playing';
       artist.textContent = state ? state.artist : emptyHint();
+      doc.body.classList.toggle('empty', !state);
+      doc.body.classList.toggle('paused', !state || state.paused);
       if (!state) return;
       if (state.artwork && art.src !== state.artwork) art.src = state.artwork;
       const label = state.paused ? 'Play' : 'Pause';
@@ -122,9 +148,13 @@
       if (!seeking) {
         seek.max = Math.floor(state.duration);
         seek.value = state.time;
+        fill(seek);
       }
       time.textContent = `${clock(state.time)} / ${clock(state.duration)}`;
-      if (!volume.matches(':active')) volume.value = state.volume;
+      if (!volume.matches(':active')) {
+        volume.value = state.volume;
+        fill(volume);
+      }
     }
     function emptyHint() {
       const has = (selector) => document.querySelectorAll(selector).length;
@@ -151,12 +181,23 @@
     });
   }
 
+  const confirmLeave = (event) => event.preventDefault();
+
   async function open() {
     if (documentPictureInPicture.window) return;
-    const pip = await documentPictureInPicture.requestWindow({ width: 380, height: 110 });
+    const pip = await documentPictureInPicture.requestWindow({
+      width: 340,
+      height: 80,
+      disallowReturnToOpener: true, // no "Back to tab" button to hit by accident
+    });
     build(pip);
     launcher.hidden = true;
-    pip.addEventListener('pagehide', () => { launcher.hidden = false; });
+    // Closing or refreshing this page closes the player, so ask first.
+    window.addEventListener('beforeunload', confirmLeave);
+    pip.addEventListener('pagehide', () => {
+      launcher.hidden = false;
+      window.removeEventListener('beforeunload', confirmLeave);
+    });
   }
 
   const launcher = make(document, 'button', { title: 'Open the always-on-top player', onclick: open },
