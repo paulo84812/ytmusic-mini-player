@@ -114,3 +114,11 @@ footer { padding: 0 16px 16px; }
   color: #fff;
   font-weight: 600;
 }
+
+button { transition: background-color 140ms, color 200ms, transform 200ms cubic-bezier(.3, 1.8, .6, 1); }
+button:active { transform: scale(.9); }
+#like.active svg { animation: pop 400ms cubic-bezier(.3, 1.8, .6, 1); }
+@keyframes pop { from { transform: scale(.4); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { transition: none !important; animation: none !important; }
+}

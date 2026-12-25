@@ -101,32 +101,43 @@ class Bar : FrameworkElement
     public bool Square; // no rounding, for the line along the window's edge
     double value;
 
+    // What is drawn follows these, so they can be animated.
+    static readonly DependencyProperty FillProperty = DependencyProperty.Register("Fill", typeof(double), typeof(Bar),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    static readonly DependencyProperty GrowProperty = DependencyProperty.Register("Grow", typeof(double), typeof(Bar),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public Bar()
     {
         Cursor = Cursors.Hand;
-        MouseEnter += delegate { InvalidateVisual(); };
-        MouseLeave += delegate { InvalidateVisual(); };
+        MouseEnter += delegate { Grow(); };
+        MouseLeave += delegate { Grow(); };
     }
+
+    void Grow() { Ui.Animate(this, GrowProperty, null, IsMouseOver || Dragging ? 1 : 0, 130); }
 
     public void Show(double newValue)
     {
         if (Dragging) return;
-        value = Math.Max(0, Math.Min(1, newValue));
-        InvalidateVisual();
+        newValue = Math.Max(0, Math.Min(1, newValue));
+        if (newValue == value) return;
+        // Glide over jumps, such as a new song; normal progress is tiny steps.
+        Ui.Animate(this, FillProperty, null, newValue, Math.Abs(newValue - value) > 0.02 ? 280 : 0);
+        value = newValue;
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        bool active = IsMouseOver || Dragging;
+        double grow = (double)GetValue(GrowProperty), fill = (double)GetValue(FillProperty);
         double w = ActualWidth, h = ActualHeight;
-        double thick = active ? 6 : 4;
+        double thick = 4 + 2 * grow;
         double y = Square ? h - thick : (h - thick) / 2;
         double r = Square ? 0 : thick / 2;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // takes the mouse
         dc.DrawRoundedRectangle(Track, null, new Rect(0, y, w, thick), r, r);
-        if (value > 0) dc.DrawRoundedRectangle(Brushes.White, null, new Rect(0, y, w * value, thick), r, r);
-        if (active && !Square)
-            dc.DrawEllipse(Brushes.White, null, new Point(Math.Max(6, Math.Min(w - 6, w * value)), h / 2), 6, 6);
+        if (fill > 0) dc.DrawRoundedRectangle(Brushes.White, null, new Rect(0, y, w * fill, thick), r, r);
+        if (grow > 0 && !Square)
+            dc.DrawEllipse(Brushes.White, null, new Point(Math.Max(6, Math.Min(w - 6, w * fill)), h / 2), 6 * grow, 6 * grow);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -149,12 +160,12 @@ class Bar : FrameworkElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         Dragging = false;
-        InvalidateVisual();
+        Grow();
     }
     void Move(MouseEventArgs e, bool done)
     {
         value = Math.Max(0, Math.Min(1, e.GetPosition(this).X / Math.Max(1, ActualWidth)));
-        InvalidateVisual();
+        Ui.Animate(this, FillProperty, null, value, 0);
         if (Moved != null) Moved(value, done);
     }
 }
@@ -162,7 +173,10 @@ class Bar : FrameworkElement
 /// <summary>A round icon button.</summary>
 class IconButton : Border
 {
-    static readonly Brush Hover = Ui.Freeze(new SolidColorBrush(Color.FromArgb(45, 255, 255, 255)));
+    readonly SolidColorBrush hover = new SolidColorBrush(Colors.White) { Opacity = 0 };
+    readonly ScaleTransform press = new ScaleTransform(), pop = new ScaleTransform();
+    string shownData;
+    bool shownActive;
     readonly Path icon = new Path
     {
         Stretch = Stretch.None,
@@ -184,11 +198,20 @@ class IconButton : Border
         box.Child = canvas;
         Child = box;
         Cursor = Cursors.Hand;
-        Background = solid ? Brushes.White : Brushes.Transparent;
+        Background = solid ? Brushes.White : hover;
+        RenderTransformOrigin = box.RenderTransformOrigin = new Point(0.5, 0.5);
+        RenderTransform = press;
+        box.RenderTransform = pop;
         Set(data, tip, false);
-        MouseEnter += delegate { if (!solid) Background = Hover; else Opacity = 0.88; };
-        MouseLeave += delegate { if (!solid) Background = Brushes.Transparent; else Opacity = 1; };
-        MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; CaptureMouse(); };
+        MouseEnter += delegate { Rest(); };
+        MouseLeave += delegate { Rest(); };
+        LostMouseCapture += delegate { Rest(); };
+        MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            CaptureMouse();
+            Ui.Scale(press, null, 0.86, 80, null);
+        };
         MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
         {
             if (!IsMouseCaptured) return;
@@ -200,8 +223,20 @@ class IconButton : Border
         };
     }
 
+    /// <summary>Back to normal after a press; the round play button grows on hover.</summary>
+    void Rest()
+    {
+        Ui.Scale(press, null, solid && IsMouseOver ? 1.07 : 1, 240, Ui.Spring);
+        Ui.Animate(hover, Brush.OpacityProperty, null, IsMouseOver ? 0.18 : 0, 140);
+    }
+
     public void Set(string data, string tip, bool active)
     {
+        if (data == shownData && active == shownActive) return;
+        // The icon pops when it changes, most of all when a song is liked.
+        if (shownData != null) Ui.Scale(pop, Outlined && active ? 0.4 : 0.7, 1, Outlined && active ? 420 : 260, Ui.Spring);
+        shownData = data;
+        shownActive = active;
         icon.Data = Geometry.Parse(data);
         Brush brush = active ? Ui.Accent : solid ? Ui.Dark : Brushes.White;
         icon.Fill = Outlined && !active ? Brushes.Transparent : brush;
@@ -234,9 +269,85 @@ static class Ui
         e.Height = Math.Max(0, h);
     }
 
-    public static void Show(UIElement e, bool visible)
+    public static readonly IEasingFunction Smooth = new CubicEase { EasingMode = EasingMode.EaseOut };
+    public static readonly IEasingFunction Spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.6 };
+    static readonly DependencyProperty ShownProperty =
+        DependencyProperty.RegisterAttached("Shown", typeof(bool), typeof(Ui), new PropertyMetadata(true));
+
+    public static bool IsShown(UIElement e) { return (bool)e.GetValue(ShownProperty); }
+
+    /// <summary>Fades an element in or out.</summary>
+    public static void Show(UIElement e, bool visible, int ms = 140)
     {
-        e.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (IsShown(e) == visible) return;
+        e.SetValue(ShownProperty, visible);
+        if (visible) e.Visibility = Visibility.Visible;
+        Animate(e, UIElement.OpacityProperty, null, visible ? 1 : 0, ms, null,
+            delegate { if (!IsShown(e)) e.Visibility = Visibility.Collapsed; });
+    }
+
+    /// <summary>Moves a value to its new place; from null means from where it is now.
+    /// Jumps there if animations are turned off in Windows.</summary>
+    public static void Animate(IAnimatable target, DependencyProperty property, double? from, double to, int ms,
+        IEasingFunction ease = null, Action done = null)
+    {
+        if (!SystemParameters.ClientAreaAnimation) ms = 0;
+        var animation = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { From = from, EasingFunction = ease ?? Smooth };
+        if (done != null) animation.Completed += delegate { done(); };
+        target.BeginAnimation(property, animation);
+    }
+
+    public static void Scale(ScaleTransform target, double? from, double to, int ms, IEasingFunction ease)
+    {
+        Animate(target, ScaleTransform.ScaleXProperty, from, to, ms, ease);
+        Animate(target, ScaleTransform.ScaleYProperty, from, to, ms, ease);
+    }
+}
+
+/// <summary>The ambient light of one song: its blurred cover, twice, drifting slowly.</summary>
+class Glow : Canvas
+{
+    readonly Image light1 = new Image { Stretch = Stretch.Fill };
+    readonly Image light2 = new Image { Stretch = Stretch.Fill, Opacity = 0.5 };
+
+    public Glow()
+    {
+        Opacity = 0;
+        light2.RenderTransformOrigin = new Point(0.5, 0.5);
+        Drift(light1, 1, 11, 17);
+        Drift(light2, -1, 13, 19);
+        Children.Add(light1);
+        Children.Add(light2);
+    }
+
+    public ImageSource Source { set { light1.Source = light2.Source = value; } }
+
+    public void Resize(double w, double h)
+    {
+        foreach (var light in new[] { light1, light2 }) Ui.Place(light, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
+    }
+
+    static void Drift(Image image, int direction, double secondsX, double secondsY)
+    {
+        var move = new TranslateTransform();
+        var group = new TransformGroup();
+        group.Children.Add(new ScaleTransform(direction, 1));
+        group.Children.Add(move);
+        image.RenderTransform = group;
+        move.BeginAnimation(TranslateTransform.XProperty, Wave(38, secondsX));
+        move.BeginAnimation(TranslateTransform.YProperty, Wave(24, secondsY));
+    }
+
+    static DoubleAnimation Wave(double distance, double seconds)
+    {
+        var wave = new DoubleAnimation(-distance, distance, TimeSpan.FromSeconds(seconds))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+        };
+        Timeline.SetDesiredFrameRate(wave, 20); // plenty for slow light, easy on games
+        return wave;
     }
 }
 
@@ -247,7 +358,8 @@ class Settings : Popup
     static readonly string File = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
     readonly List<Border> swatches = new List<Border>();
     readonly Border track = new Border { Width = 36, Height = 20, CornerRadius = new CornerRadius(10), Cursor = Cursors.Hand };
-    readonly Border knob = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = Brushes.White, Margin = new Thickness(3, 0, 3, 0) };
+    readonly TranslateTransform slide = new TranslateTransform();
+    readonly Border knob = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = Brushes.White, Margin = new Thickness(3, 0, 3, 0), HorizontalAlignment = HorizontalAlignment.Left };
     string color = Colors[0];
     int ticksAway;
     public bool Ambient = true;
@@ -286,6 +398,7 @@ class Settings : Popup
         }
 
         track.Child = knob;
+        knob.RenderTransform = slide;
         DockPanel.SetDock(track, Dock.Right);
         var light = new DockPanel { Background = Brushes.Transparent, Cursor = Cursors.Hand };
         light.Children.Add(track);
@@ -338,11 +451,12 @@ class Settings : Popup
 
     void Apply()
     {
-        Ui.Accent.Color = Parse(color);
+        Ui.Accent.BeginAnimation(SolidColorBrush.ColorProperty,
+            new ColorAnimation(Parse(color), TimeSpan.FromMilliseconds(250)));
         foreach (var swatch in swatches)
             swatch.BorderBrush = color.Equals(swatch.Tag) ? Brushes.White : Brushes.Transparent;
         track.Background = Ambient ? (Brush)Ui.Accent : Brushes.Gray;
-        knob.HorizontalAlignment = Ambient ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        Ui.Animate(slide, TranslateTransform.XProperty, null, Ambient ? 16 : 0, 180);
         if (Changed != null) Changed();
     }
 
@@ -380,10 +494,14 @@ class PlayerWindow : Window
     const string Speaker = "M3 9v6h4l5 5V4L7 9zM16.500 12A4.500 4.500 0 0 0 14 8v8a4.500 4.500 0 0 0 2.500-4z";
 
     readonly Canvas root = new Canvas { ClipToBounds = true, Background = Ui.Dark };
-    readonly Image light1 = new Image { Stretch = Stretch.Fill };
-    readonly Image light2 = new Image { Stretch = Stretch.Fill, Opacity = 0.5 };
+    readonly Canvas ambient = new Canvas();
+    readonly Glow[] glows = { new Glow(), new Glow() }; // two, to blend from song to song
+    int glowing;
     readonly Rectangle shade = new Rectangle { Fill = Ui.Freeze(new SolidColorBrush(Color.FromArgb(105, 0, 0, 0))) };
-    readonly Border cover = new Border();
+    readonly Border cover = new Border(), oldCover = new Border();
+    readonly ScaleTransform coverScale = new ScaleTransform();
+    double coverSize = 1;
+    int direction = 1; // new songs slide in from the right, or the left after Previous
     readonly TextBlock title = Label(FontWeights.Bold, Brushes.White);
     readonly TextBlock artist = Label(FontWeights.Normal, Ui.Soft);
     readonly TextBlock time = Label(FontWeights.Normal, Ui.Soft);
@@ -440,17 +558,22 @@ class PlayerWindow : Window
         });
         RestorePlace();
 
-        light2.RenderTransformOrigin = new Point(0.5, 0.5);
-        Drift(light1, 1, 11, 17);
-        Drift(light2, -1, 13, 19);
-        foreach (UIElement e in new UIElement[] { light1, light2, shade, cover, title, artist, time, total,
+        foreach (UIElement e in new UIElement[] { glows[0], glows[1], shade }) ambient.Children.Add(e);
+        foreach (var e in new[] { cover, oldCover })
+        {
+            e.RenderTransformOrigin = new Point(0.5, 0.5);
+            e.RenderTransform = coverScale;
+        }
+        title.RenderTransform = new TranslateTransform();
+        artist.RenderTransform = new TranslateTransform();
+        foreach (UIElement e in new UIElement[] { ambient, oldCover, cover, title, artist, time, total,
             speaker, volume, shuffle, previous, toggle, next, repeat, like, seek, gear, close })
             root.Children.Add(e);
         Content = root;
 
         toggle.Click += delegate { Program.Send("toggle", 0); };
-        previous.Click += delegate { Program.Send("previous", 0); };
-        next.Click += delegate { Program.Send("next", 0); };
+        previous.Click += delegate { direction = -1; Program.Send("previous", 0); };
+        next.Click += delegate { direction = 1; Program.Send("next", 0); };
         shuffle.Click += delegate { Program.Send("shuffle", 0); };
         repeat.Click += delegate { Program.Send("repeat", 0); };
         like.Click += delegate { Program.Send("like", 0); };
@@ -487,6 +610,7 @@ class PlayerWindow : Window
         timer.Tick += delegate { ShowTime(); KeepOnTop(); settings.CloseWhenLeft(IsMouseOver); };
         timer.Start();
         SetState(null);
+        Loaded += delegate { Ui.Animate(root, OpacityProperty, 0, 1, 260); };
     }
 
     void SetVolume(double newLevel)
@@ -504,16 +628,19 @@ class PlayerWindow : Window
         double w = root.ActualWidth, h = root.ActualHeight;
         if (w < 1 || h < 1) return;
         bool hover = IsMouseOver;
-        Ui.Place(light1, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
-        Ui.Place(light2, -w * 0.2, -h * 0.2, w * 1.4, h * 1.4);
+        foreach (var glow in glows) glow.Resize(w, h);
         Ui.Place(shade, 0, 0, w, h);
-        foreach (UIElement e in new UIElement[] { light1, light2, shade }) Ui.Show(e, settings.Ambient);
+        Ui.Show(ambient, settings.Ambient, 450);
         Ui.Show(close, hover);
         Ui.Show(gear, hover);
 
         bool tall = h >= 260 && h >= w * 0.95;
         bool roomy = tall || h >= 150;
         seek.Square = !roomy;
+        // The cover sinks back a little while paused.
+        double size = paused && roomy ? 0.93 : 1;
+        if (size != coverSize) Ui.Scale(coverScale, null, coverSize = size, 380, Ui.Spring);
+        if (roomy) Ui.Show(artist, true);
         foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat, like }) Ui.Show(e, roomy);
         artist.TextAlignment = title.TextAlignment = TextAlignment.Left;
 
@@ -574,7 +701,7 @@ class PlayerWindow : Window
     {
         double side = Math.Min(h, w * 0.4);
         PlaceCover(0, 0, side, 0);
-        cover.Height = h;
+        cover.Height = oldCover.Height = h;
         double x = side + 14, inner = w - x - 12;
         double k = Math.Max(0.9, Math.Min(1.4, h / 84));
         bool controls = (hover || paused) && inner > 90;
@@ -600,15 +727,17 @@ class PlayerWindow : Window
 
     void PlaceCover(double x, double y, double side, double radius)
     {
-        Ui.Place(cover, x, y, side, side);
-        cover.CornerRadius = new CornerRadius(radius);
+        foreach (var e in new[] { cover, oldCover })
+        {
+            Ui.Place(e, x, y, side, side);
+            e.CornerRadius = new CornerRadius(radius);
+        }
     }
 
     static void PlaceText(TextBlock text, double x, double y, double width, double size)
     {
         Ui.Place(text, x, y, width, size * 1.45);
         text.FontSize = size;
-        text.Visibility = Visibility.Visible;
     }
 
     void PlaceSeek(double x, double y, double width, double k)
@@ -653,8 +782,11 @@ class PlayerWindow : Window
         bool wasPaused = paused;
         hasSong = state != null;
         paused = !hasSong || true.Equals(state["paused"]);
-        title.Text = hasSong ? Text(state, "title") : "Nothing is playing";
+        string newTitle = hasSong ? Text(state, "title") : "Nothing is playing";
+        bool newSong = newTitle != title.Text;
+        title.Text = newTitle;
         artist.Text = hasSong ? Text(state, "artist") : "Press play to start";
+        if (newSong) SlideIn();
         toggle.Set(paused ? Play : Pause, paused ? "Play" : "Pause", false);
         if (hasSong)
         {
@@ -678,6 +810,15 @@ class PlayerWindow : Window
         LoadCover(hasSong ? Text(state, "artwork") : "");
         ShowTime();
         if (wasPaused != paused) Arrange();
+    }
+
+    void SlideIn()
+    {
+        Ui.Animate(title.RenderTransform, TranslateTransform.XProperty, 22 * direction, 0, 340);
+        Ui.Animate(artist.RenderTransform, TranslateTransform.XProperty, 34 * direction, 0, 420);
+        Ui.Animate(title, OpacityProperty, 0, 1, 340);
+        if (Ui.IsShown(artist)) Ui.Animate(artist, OpacityProperty, 0, 1, 420);
+        direction = 1;
     }
 
     static string Clock(double seconds)
@@ -730,15 +871,22 @@ class PlayerWindow : Window
 
     void ShowCover(BitmapSource image)
     {
-        if (image == null)
-        {
-            cover.Background = Ui.Freeze(new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)));
-            light1.Source = light2.Source = null;
-            return;
-        }
-        cover.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
-        light1.Source = light2.Source = Blur(image);
-        cover.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(350)));
+        // The old cover stays underneath while the new one fades in over it.
+        oldCover.Background = cover.Background;
+        cover.Background = image == null
+            ? Ui.Freeze(new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)))
+            : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+        var shown = cover.Background;
+        Ui.Animate(cover, OpacityProperty, 0, 1, 420, null,
+            delegate { if (cover.Background == shown) oldCover.Background = null; });
+        if (image != null) Ui.Scale(coverScale, coverSize * 0.95, coverSize, 460, Ui.Spring);
+
+        var old = glows[glowing];
+        glowing = 1 - glowing;
+        glows[glowing].Source = image == null ? null : Blur(image);
+        Ui.Animate(glows[glowing], OpacityProperty, null, 1, 1100);
+        Ui.Animate(old, OpacityProperty, null, 0, 1100, null,
+            delegate { if (glows[glowing] != old) old.Source = null; });
     }
 
     /// <summary>Blurs the cover once, so the moving light costs almost nothing.</summary>
@@ -779,29 +927,6 @@ class PlayerWindow : Window
             PixelFormats.Bgr32, null, pixels, stride);
         result.Freeze();
         return result;
-    }
-
-    static void Drift(Image image, int direction, double secondsX, double secondsY)
-    {
-        var move = new TranslateTransform();
-        var group = new TransformGroup();
-        group.Children.Add(new ScaleTransform(direction, 1));
-        group.Children.Add(move);
-        image.RenderTransform = group;
-        move.BeginAnimation(TranslateTransform.XProperty, Wave(38, secondsX));
-        move.BeginAnimation(TranslateTransform.YProperty, Wave(24, secondsY));
-    }
-
-    static DoubleAnimation Wave(double distance, double seconds)
-    {
-        var wave = new DoubleAnimation(-distance, distance, TimeSpan.FromSeconds(seconds))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-        };
-        Timeline.SetDesiredFrameRate(wave, 20); // plenty for slow light, easy on games
-        return wave;
     }
 
     // ---- Window -------------------------------------------------------------
