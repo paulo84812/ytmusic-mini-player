@@ -6,6 +6,7 @@ A personal Chrome extension that controls YouTube Music from the toolbar or keyb
 - Album art, title and artist of the current song
 - Play/pause, previous, next, seek and volume
 - Like, shuffle and repeat
+- Lyrics that scroll along and light up the line being sung
 - Keyboard shortcuts
 
 The audio plays in a normal YouTube Music tab, so one has to stay open. It can be in the background.
@@ -25,6 +26,7 @@ Click **Open floating player** in the popup, or the red **Floating player** butt
 
 - Drag it anywhere, and drag any edge to resize it. It can be as big as you like; only very long or very thin shapes are held back. It remembers its place and size.
 - Tall shows the big cover, wide puts the cover beside the controls, square-ish puts the controls below a smaller cover, and small is a strip with the song and small buttons.
+- The microphone button shows the lyrics. Click a line to jump to it, or scroll to look around. The smallest sizes show the line being sung in place of the artist. Songs without timed lyrics show plain text, and some have none.
 - Scroll over it to change the volume.
 - The settings button on hover (or a right-click) changes the button color and turns the ambient light on or off.
 - It stays open when the YouTube Music tab is refreshed or closed. It closes with its X, with Chrome, or when the extension is reloaded.
@@ -46,7 +48,7 @@ Change them at `chrome://extensions/shortcuts`. Set a shortcut to **Global** the
 
 ## Permissions
 
-The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves only its own place, size and settings.
+The extension can only access `music.youtube.com` and start the floating player window. The window downloads cover images from YouTube and saves only its own place, size and settings. While lyrics are turned on, it sends the title and artist of each song to [LRCLIB](https://lrclib.net), a free lyrics database, to look them up.
 
 ## If something stops working
 

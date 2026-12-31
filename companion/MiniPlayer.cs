@@ -12,6 +12,7 @@ using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -538,7 +539,7 @@ class Settings : Popup
     readonly Border knob = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = Brushes.White, Margin = new Thickness(3, 0, 3, 0), HorizontalAlignment = HorizontalAlignment.Left };
     string color = Colors[0];
     int ticksAway;
-    public bool Ambient = true;
+    public bool Ambient = true, Lyrics;
     public double ButtonBottom; // of the settings button, from the player's top
     public event Action Changed;
 
@@ -660,6 +661,13 @@ class Settings : Popup
         if (Changed != null) Changed();
     }
 
+    public void ToggleLyrics()
+    {
+        Lyrics = !Lyrics;
+        Save();
+        if (Changed != null) Changed();
+    }
+
     void Load()
     {
         try
@@ -667,15 +675,244 @@ class Settings : Popup
             string[] saved = System.IO.File.ReadAllText(File).Split(' ');
             if (Array.IndexOf(Colors, saved[0]) >= 0) color = saved[0];
             Ambient = saved.Length < 2 || saved[1] != "off";
+            Lyrics = saved.Length > 2 && saved[2] == "lyrics";
         }
         catch (IOException) { } // nothing changed yet
     }
 
     void Save()
     {
-        try { System.IO.File.WriteAllText(File, color + (Ambient ? " on" : " off")); }
+        try { System.IO.File.WriteAllText(File, color + (Ambient ? " on" : " off") + (Lyrics ? " lyrics" : "")); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+}
+
+class LyricLine
+{
+    public double Time; // in seconds, or -1 when the lyrics are not timed
+    public string Text;
+}
+
+/// <summary>Looks up lyrics at lrclib.net, a free database that anyone can add to.</summary>
+static class LyricsFinder
+{
+    static readonly Regex Stamp = new Regex(@"\[(\d+):(\d+(?:\.\d+)?)\]");
+    static readonly Regex Extras = new Regex(@"\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|mv|hd|4k|remaster(ed)?)\b[^\)\]]*[\)\]]", RegexOptions.IgnoreCase);
+
+    /// <summary>Returns null if there are none. Throws WebException without a connection.</summary>
+    public static List<LyricLine> Find(string title, string artist, double duration)
+    {
+        title = Extras.Replace(title, "").Trim();
+        artist = artist.Split('\u2022')[0].Trim();
+        var lines = Search(title, artist, duration);
+        string first = Regex.Split(artist, @"\s*(?:,|&|\bfeat\.?|\bft\.?|\band\b)\s*", RegexOptions.IgnoreCase)[0];
+        if (lines == null && first != "" && first != artist) lines = Search(title, first, duration);
+        return lines;
+    }
+
+    static List<LyricLine> Search(string title, string artist, double duration)
+    {
+        var request = (HttpWebRequest)WebRequest.Create("https://lrclib.net/api/search?track_name="
+            + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist));
+        request.UserAgent = "MiniPlayer";
+        request.Timeout = request.ReadWriteTimeout = 12000;
+        object[] found;
+        using (var response = request.GetResponse())
+        using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+            found = new JavaScriptSerializer { MaxJsonLength = 20000000 }.DeserializeObject(reader.ReadToEnd()) as object[];
+        if (found == null) return null;
+
+        // Times only fit a recording of the same length; other versions of the song
+        // are still good for their words.
+        string timed = null, plain = null;
+        double bestTimed = 4, bestPlain = double.MaxValue;
+        foreach (var item in found)
+        {
+            var song = item as Dictionary<string, object>;
+            if (song == null) continue;
+            object value;
+            double length = song.TryGetValue("duration", out value) && value != null
+                ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : 0;
+            double off = Math.Abs(length - duration);
+            string words = song.TryGetValue("syncedLyrics", out value) ? value as string : null;
+            if (!string.IsNullOrEmpty(words) && off < bestTimed) { timed = words; bestTimed = off; }
+            words = song.TryGetValue("plainLyrics", out value) ? value as string : null;
+            if (!string.IsNullOrEmpty(words) && off < bestPlain) { plain = words; bestPlain = off; }
+        }
+        return timed != null ? Timed(timed) : plain != null ? Plain(plain) : null;
+    }
+
+    /// <summary>Each line is "[minutes:seconds] words", with several times if it repeats.</summary>
+    public static List<LyricLine> Timed(string text)
+    {
+        var lines = new List<LyricLine>();
+        foreach (string line in text.Split('\n'))
+        {
+            var stamps = Stamp.Matches(line);
+            if (stamps.Count == 0) continue;
+            string words = Regex.Replace(Stamp.Replace(line, ""), @"<\d+:\d+(\.\d+)?>", "").Trim();
+            foreach (Match stamp in stamps)
+                lines.Add(new LyricLine
+                {
+                    Time = int.Parse(stamp.Groups[1].Value) * 60 + double.Parse(stamp.Groups[2].Value, CultureInfo.InvariantCulture),
+                    Text = words == "" ? "\u266A" : words,
+                });
+        }
+        lines.Sort(delegate(LyricLine a, LyricLine b) { return a.Time.CompareTo(b.Time); });
+        return lines.Count > 0 ? lines : null;
+    }
+
+    static List<LyricLine> Plain(string text)
+    {
+        var lines = new List<LyricLine>();
+        foreach (string line in text.Split('\n')) lines.Add(new LyricLine { Time = -1, Text = line.Trim() });
+        return lines;
+    }
+}
+
+/// <summary>Scrolls along with the song and lights up the line that is being sung.</summary>
+class LyricsView : Canvas
+{
+    const double Middle = 0.42; // where the current line goes, from the top
+    readonly StackPanel panel = new StackPanel();
+    readonly TranslateTransform scroll = new TranslateTransform();
+    readonly List<TextBlock> blocks = new List<TextBlock>();
+    // In pixels, as the text itself is much higher than this view.
+    readonly LinearGradientBrush edges = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute };
+    List<LyricLine> lines = new List<LyricLine>();
+    double[] light = new double[0];
+    int current = -1;
+    double target;
+    DateTime lookingUntil; // the user scrolled away
+
+    public bool Timed { get { return lines.Count > 0 && lines[0].Time >= 0; } }
+    /// <summary>What is being sung, or "".</summary>
+    public string Current { get { return Timed && current >= 0 ? lines[current].Text : ""; } }
+
+    public LyricsView()
+    {
+        ClipToBounds = true;
+        Background = Brushes.Transparent;
+        panel.RenderTransform = scroll;
+        Children.Add(panel);
+        edges.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
+        edges.GradientStops.Add(new GradientStop(Colors.Black, 0.14));
+        edges.GradientStops.Add(new GradientStop(Colors.Black, 0.8));
+        edges.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        OpacityMask = edges;
+        MouseWheel += delegate(object s, MouseWheelEventArgs e)
+        {
+            if (lines.Count == 0) return; // changes the volume, as elsewhere
+            e.Handled = true;
+            lookingUntil = DateTime.UtcNow.AddSeconds(3);
+            double lowest = Math.Min(Height * Middle, Height * Middle - panel.ActualHeight);
+            ScrollTo(Math.Max(lowest, Math.Min(Height * Middle, target + e.Delta * 0.6)), 220);
+        };
+    }
+
+    public void Say(string message)
+    {
+        lines = new List<LyricLine>();
+        Fill(new[] { message }, TextAlignment.Center);
+    }
+
+    public void Show(List<LyricLine> newLines)
+    {
+        lines = newLines;
+        var texts = new List<string>();
+        foreach (var line in lines) texts.Add(line.Text);
+        Fill(texts, TextAlignment.Left);
+    }
+
+    void Fill(IEnumerable<string> texts, TextAlignment alignment)
+    {
+        panel.Children.Clear();
+        blocks.Clear();
+        current = -1;
+        lookingUntil = DateTime.MinValue;
+        foreach (string text in texts)
+        {
+            var block = new TextBlock
+            {
+                Text = text,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = alignment,
+                FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                Background = Brushes.Transparent, // so that all of it can be clicked
+                Padding = new Thickness(0, 5, 0, 5),
+                Tag = blocks.Count,
+                Cursor = Timed ? Cursors.Hand : null,
+            };
+            blocks.Add(block);
+            panel.Children.Add(block);
+        }
+        light = new double[blocks.Count];
+        for (int i = 0; i < light.Length; i++) blocks[i].Opacity = light[i] = Timed ? 0.4 : 0.85;
+        Ui.Animate(panel, OpacityProperty, 0, 1, 350);
+        Center(0);
+    }
+
+    public void Fit(double x, double y, double w, double h)
+    {
+        SetLeft(this, x);
+        SetTop(this, y);
+        w = Math.Max(0, w);
+        h = Math.Max(0, h);
+        if (w == Width && h == Height) return;
+        Width = panel.Width = w;
+        Height = h;
+        edges.EndPoint = new Point(0, h);
+        TextBlock.SetFontSize(panel, Math.Max(14, Math.Min(34, Math.Min(w / 14, h / 7))));
+        Center(0);
+    }
+
+    /// <summary>Once the text has its new place.</summary>
+    void Center(int ms)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+        {
+            if (blocks.Count == 0 || double.IsNaN(Height)) return;
+            if (DateTime.UtcNow < lookingUntil) return;
+            var block = blocks[Math.Max(0, current)];
+            double top = VisualTreeHelper.GetOffset(block).Y;
+            ScrollTo(lines.Count > 0 && !Timed ? Height * 0.16 : Height * Middle - top - block.ActualHeight / 2, ms);
+        }));
+    }
+
+    void ScrollTo(double y, int ms)
+    {
+        target = y;
+        Ui.Animate(scroll, TranslateTransform.YProperty, null, y, ms);
+    }
+
+    /// <summary>Called several times a second with the time in the song.</summary>
+    public void Follow(double now)
+    {
+        if (!Timed) return;
+        int next = -1;
+        while (next + 1 < lines.Count && lines[next + 1].Time <= now + 0.2) next++; // the change takes a moment
+        bool back = lookingUntil != DateTime.MinValue && DateTime.UtcNow >= lookingUntil;
+        if (back) lookingUntil = DateTime.MinValue;
+        if (next == current && !back) return;
+        current = next;
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            double wanted = i == current ? 1 : i < current ? 0.55 : 0.4;
+            if (light[i] != wanted) Ui.Animate(blocks[i], OpacityProperty, null, light[i] = wanted, 260);
+        }
+        Center(520);
+    }
+
+    /// <summary>The time of the line that was clicked, or -1.</summary>
+    public double TimeOf(object clicked)
+    {
+        var block = clicked as TextBlock;
+        if (!Timed || block == null || !blocks.Contains(block)) return -1;
+        lookingUntil = DateTime.MinValue;
+        return lines[(int)block.Tag].Time;
     }
 }
 
@@ -689,6 +926,7 @@ class PlayerWindow : Window
     const string Repeat = "loop:7|loop:31";
     const string RepeatOne = Repeat + "|M13 15V9h-1l-2 1v1h1.5v4z";
     const string Thumb = "M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2.76a2 2 0 0 0 1.79 -1.11L12 2a3.13 3.13 0 0 1 3 3.88z";
+    const string Microphone = "M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM17 11a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.920V21h2v-3.080A7 7 0 0 0 19 11z";
     const string Sliders = "M3 17v2h6v-2zM3 5v2h10V5zM13 21v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zM21 13v-2H11v2zM15 9h2V7h4V5h-4V3h-2z";
     const string Cross = "M19 6.4L17.6 5 12 10.6 6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12z";
     const string Speaker = "M3 9v6h4l5 5V4L7 9zM16.500 12A4.500 4.500 0 0 0 14 8v8a4.500 4.500 0 0 0 2.500-4z";
@@ -723,6 +961,8 @@ class PlayerWindow : Window
     readonly IconButton shuffle = new IconButton(Shuffle, "Shuffle queue", false);
     readonly IconButton repeat = new IconButton(Repeat, "Repeat", false);
     readonly IconButton like = new IconButton(Thumb, "Like", false, true);
+    readonly IconButton words = new IconButton(Microphone, "Lyrics", false);
+    readonly LyricsView lyrics = new LyricsView();
     readonly IconButton close = new IconButton(Cross, "Close", false);
     readonly IconButton gear = new IconButton(Sliders, "Settings", false);
     readonly Settings settings = new Settings();
@@ -774,8 +1014,8 @@ class PlayerWindow : Window
         }
         title.RenderTransform = new TranslateTransform();
         artist.RenderTransform = new TranslateTransform();
-        foreach (UIElement e in new UIElement[] { ambient, oldCover, cover, title, artist, time, total,
-            speaker, volume, shuffle, previous, toggle, next, repeat, like, seek, gear, close })
+        foreach (UIElement e in new UIElement[] { ambient, oldCover, cover, lyrics, title, artist, time, total,
+            speaker, volume, shuffle, previous, toggle, next, repeat, like, words, seek, gear, close })
             root.Children.Add(e);
         Content = root;
 
@@ -785,10 +1025,11 @@ class PlayerWindow : Window
         shuffle.Click += delegate { Program.Send("shuffle", 0); };
         repeat.Click += delegate { Program.Send("repeat", 0); };
         like.Click += delegate { Program.Send("like", 0); };
+        words.Click += settings.ToggleLyrics;
         close.Click += Close;
         gear.Click += settings.Toggle;
         settings.PlacementTarget = this;
-        settings.Changed += Arrange;
+        settings.Changed += delegate { FindLyrics(); Arrange(); };
         // Also on right-click, for when the player is tiny.
         MouseRightButtonUp += delegate { settings.Toggle(); };
         PreviewMouseLeftButtonDown += delegate { if (!gear.IsMouseOver) settings.IsOpen = false; };
@@ -807,10 +1048,19 @@ class PlayerWindow : Window
             volume.Show(level / 100);
         };
 
-        root.MouseLeftButtonDown += delegate
+        root.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
         {
+            double x = Left, y = Top;
             try { DragMove(); }
             catch (InvalidOperationException) { } // the button is already up again
+            if (Left != x || Top != y) return;
+            double line = lyrics.TimeOf(e.OriginalSource); // a click, not a drag
+            if (line < 0) return;
+            position = line;
+            positionAt = DateTime.UtcNow;
+            ShowTime();
+            lyrics.Follow(line);
+            Program.Send("seek", Math.Round(line, 1));
         };
         MouseEnter += delegate { Arrange(); };
         MouseLeave += delegate { Arrange(); };
@@ -825,6 +1075,9 @@ class PlayerWindow : Window
         var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         watch.Tick += delegate { StepAside(GameHasScreen()); };
         watch.Start();
+        var singing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        singing.Tick += delegate { if (settings.Lyrics && hasSong && !seek.Dragging) { lyrics.Follow(Now()); ShowArtist(); } };
+        singing.Start();
         ContentRendered += delegate { Program.Send("ready", 0); };
         SetState(null);
         Loaded += delegate { Ui.Animate(root, OpacityProperty, 0, 1, 260); };
@@ -857,7 +1110,10 @@ class PlayerWindow : Window
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
         bool wide = h <= w * 0.6 && w - WideCover(w, h) - 44 >= 168;
-        int newLayout = tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h);
+        bool reading = roomy && settings.Lyrics, readingWide = reading && w >= 560 && h <= w * 0.6;
+        bool named = !reading || readingWide || h >= 300; // else the lyrics need the room
+        int newLayout = reading ? (readingWide ? 11 : named ? 10 : 12)
+            : tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h);
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
             var parts = new List<FrameworkElement>();
@@ -872,16 +1128,58 @@ class PlayerWindow : Window
         // The cover sinks back a little while paused.
         double size = paused && roomy ? 0.93 : 1;
         if (size != coverSize) Ui.Scale(coverScale, null, coverSize = size, 380, Ui.Spring);
-        if (roomy) Ui.Show(artist, true);
-        foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat, like }) Ui.Show(e, roomy);
+        if (roomy) Ui.Show(artist, named);
+        Ui.Show(title, named);
+        Ui.Show(like, roomy && named);
+        Ui.Show(lyrics, reading, 260);
+        foreach (UIElement e in new UIElement[] { cover, oldCover }) Ui.Show(e, !reading || newLayout == 10);
+        foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat }) Ui.Show(e, roomy);
+        words.Set(Microphone, "Lyrics", settings.Lyrics);
+        ShowArtist();
         artist.TextAlignment = title.TextAlignment = TextAlignment.Left;
 
-        if (tall) ArrangeTall(w, h);
+        if (readingWide) ArrangeLyricsWide(w, h);
+        else if (reading) ArrangeLyrics(w, h, named, hover);
+        else if (tall) ArrangeTall(w, h);
         else if (roomy && wide) ArrangeWide(w, h);
         else if (roomy) ArrangeCard(w, h, hover);
         else ArrangeSmall(w, h, hover);
         settings.ButtonBottom = Canvas.GetTop(gear) + gear.Height;
         seek.InvalidateVisual();
+    }
+
+    /// <summary>Lyrics above the controls, which leave out the song and the volume
+    /// if there is little room.</summary>
+    void ArrangeLyrics(double w, double h, bool named, bool hover)
+    {
+        double pad = Math.Max(14, Math.Min(w, h) * 0.035), inner = w - 2 * pad;
+        double k = Math.Max(0.75, Math.Min(1.8, Math.Min(w / 300, h / 520)));
+        double y = h - pad * 0.8 - (named ? 152 : 78) * k;
+        lyrics.Fit(pad, 28, inner, y - 28 - 8);
+        if (named)
+        {
+            PlaceCover(pad, y, 40 * k, 40 * k, 5 * k);
+            PlaceText(title, pad + 50 * k, y, inner - 124 * k, 15 * k);
+            PlaceText(artist, pad + 50 * k, y + 21 * k, inner - 124 * k, 12.5 * k);
+            like.Place(w - pad - 32 * k, y + 4 * k, 32 * k);
+            words.Place(w - pad - 66 * k, y + 4 * k, 32 * k);
+            y += 48 * k;
+        }
+        else words.Place(w - 70, 3, 20);
+        Ui.Show(words, named || hover);
+        PlaceSeek(pad, y, inner, k);
+        PlaceButtons(pad, y + 34 * k, inner, k, true);
+        if (named) PlaceVolume(pad, y + 84 * k, inner, k);
+        else foreach (UIElement e in new UIElement[] { speaker, volume }) Ui.Show(e, false);
+        close.Place(w - 26, 3, 20);
+        gear.Place(w - 48, 3, 20);
+    }
+
+    void ArrangeLyricsWide(double w, double h)
+    {
+        double pad = 14, inner = Math.Max(220, Math.Min(420, w * 0.38)), x = w - pad - inner;
+        lyrics.Fit(pad + 4, 10, x - 24 - pad - 4, h - 20);
+        ArrangeBeside(x, inner, w, h);
     }
 
     void ArrangeTall(double w, double h)
@@ -896,9 +1194,11 @@ class PlayerWindow : Window
 
         // One column, about as wide as the cover when the window is much wider.
         double inner = Math.Min(w - 2 * pad, Math.Max(side, 300 * k)), left = (w - inner) / 2;
-        PlaceText(title, left, y, inner - 40 * k, 17 * k);
-        PlaceText(artist, left, y + 24 * k, inner - 40 * k, 13 * k);
+        PlaceText(title, left, y, inner - 76 * k, 17 * k);
+        PlaceText(artist, left, y + 24 * k, inner - 76 * k, 13 * k);
         like.Place(left + inner - 32 * k, y + 5 * k, 32 * k);
+        words.Place(left + inner - 68 * k, y + 5 * k, 32 * k);
+        Ui.Show(words, true);
         y += 50 * k;
         PlaceSeek(left, y, inner, k);
         y += 34 * k;
@@ -915,12 +1215,20 @@ class PlayerWindow : Window
         double pad = 14;
         double side = WideCover(w, h);
         PlaceCover(pad, (h - side) / 2, side, side, 10);
-        double x = pad + side + 16, inner = w - x - pad;
+        double x = pad + side + 16;
+        ArrangeBeside(x, w - x - pad, w, h);
+    }
+
+    /// <summary>The song and all controls, to the right of the cover or lyrics.</summary>
+    void ArrangeBeside(double x, double inner, double w, double h)
+    {
         double k = Math.Max(0.8, Math.Min(2.4, Math.Min(inner / 230, h / 190)));
         double y = (h - 158 * k) / 2;
-        PlaceText(title, x, y, inner - 40 * k, 16 * k);
-        PlaceText(artist, x, y + 23 * k, inner - 40 * k, 13 * k);
+        PlaceText(title, x, y, inner - 76 * k, 16 * k);
+        PlaceText(artist, x, y + 23 * k, inner - 76 * k, 13 * k);
         like.Place(x + inner - 32 * k, y + 5 * k, 32 * k);
+        words.Place(x + inner - 68 * k, y + 5 * k, 32 * k);
+        Ui.Show(words, true);
         PlaceSeek(x, y + 48 * k, inner, k);
         PlaceButtons(x, y + 84 * k, inner, k, true);
         PlaceVolume(x, y + 136 * k, inner, k);
@@ -946,6 +1254,9 @@ class PlayerWindow : Window
         PlaceText(artist, x, top + 23 * k, width - (likeBelow ? 0 : 36 * k), 13 * k);
         if (likeBelow) like.Place(x - 6 * k, top + 45 * k, 32 * k);
         else like.Place(w - pad - 32 * k, top + 8 * k, 32 * k);
+        if (likeBelow) words.Place(x + 30 * k, top + 45 * k, 32 * k);
+        else words.Place(w - 70, 3, 20);
+        Ui.Show(words, likeBelow || hover);
 
         y += side + 10 * k;
         PlaceSeek(pad, y, inner, k);
@@ -1009,12 +1320,14 @@ class PlayerWindow : Window
         Ui.Place(volume, volumeX + 18, middle - 10, Math.Max(0, volumeWidth - 18), 20);
         Ui.Show(volume, showVolume);
         Ui.Show(speaker, showVolume);
-        PlaceText(title, x, top, kind == Small.Beside ? textWidth : inner - (hover ? 40 : 0), 14 * k);
+        PlaceText(title, x, top, kind == Small.Beside ? textWidth : inner - (hover ? 62 : 0), 14 * k);
         PlaceText(artist, x, line, kind == Small.Stacked ? inner : textWidth, 12.5 * k);
         Ui.Show(artist, kind == Small.Stacked || between || !showVolume);
         Ui.Place(seek, side, h - 12, w - side, 12);
         close.Place(w - 24, 3, 20);
         gear.Place(w - 46, 3, 20);
+        words.Place(w - 68, 3, 20);
+        Ui.Show(words, hover);
     }
 
     void PlaceCover(double x, double y, double w, double h, double radius)
@@ -1087,7 +1400,8 @@ class PlayerWindow : Window
         string newTitle = hasSong ? Text(state, "title") : "Nothing is playing";
         bool newSong = newTitle != title.Text;
         title.Text = newTitle;
-        artist.Text = hasSong ? Text(state, "artist") : "Press play to start";
+        artistName = hasSong ? Text(state, "artist") : "Press play to start";
+        ShowArtist();
         if (newSong) SlideIn();
         toggle.Set(paused ? Play : Pause, paused ? "Play" : "Pause", false);
         if (hasSong)
@@ -1110,8 +1424,69 @@ class PlayerWindow : Window
             shuffle.Set(Shuffle, "Shuffle queue", true.Equals(shuffled));
         }
         LoadCover(hasSong ? Text(state, "artwork") : "");
+        FindLyrics();
         ShowTime();
         if (wasPaused != paused) Arrange();
+    }
+
+    string artistName = "";
+
+    /// <summary>The smallest layouts have no lyrics view, so there the line that is
+    /// being sung takes the place of the artist.</summary>
+    void ShowArtist()
+    {
+        string line = settings.Lyrics && hasSong && layout >= 4 && layout < 10 ? lyrics.Current : "";
+        string text = line != "" ? line : artistName;
+        if (artist.Text != text) artist.Text = text;
+    }
+
+    string lyricsSong, seenSong = ""; // lyricsSong is "?" until the length is known
+    readonly Dictionary<string, List<LyricLine>> knownLyrics = new Dictionary<string, List<LyricLine>>();
+
+    /// <summary>Gets the lyrics of this song, but only while they are turned on.</summary>
+    void FindLyrics()
+    {
+        string song = hasSong ? title.Text + "\n" + artistName : "";
+        // Right after a change the page may still give the length of the last song.
+        bool settled = song == seenSong && duration > 0;
+        seenSong = song;
+        if (!settings.Lyrics || song == lyricsSong) return;
+        if (song == "") { lyricsSong = song; lyrics.Say("Play a song to see its lyrics"); return; }
+        List<LyricLine> known;
+        if (knownLyrics.TryGetValue(song, out known)) { lyricsSong = song; ShowLyrics(known); return; }
+        if (!settled)
+        {
+            if (lyricsSong != "?") lyrics.Say("Looking for lyrics\u2026");
+            lyricsSong = "?";
+            return;
+        }
+        lyricsSong = song;
+        lyrics.Say("Looking for lyrics\u2026");
+        string name = title.Text, by = artistName;
+        double length = duration;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            List<LyricLine> lines = null;
+            bool failed = false;
+            try { lines = LyricsFinder.Find(name, by, length); }
+            catch (WebException) { failed = true; }
+            catch (IOException) { failed = true; }
+            catch (ArgumentException) { failed = true; } // not JSON
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!failed) knownLyrics[song] = lines;
+                if (song != lyricsSong) return;
+                if (failed) lyrics.Say("Could not load the lyrics");
+                else ShowLyrics(lines);
+            }));
+        });
+    }
+
+    void ShowLyrics(List<LyricLine> lines)
+    {
+        if (lines == null) { lyrics.Say("No lyrics found for this song"); return; }
+        lyrics.Show(lines);
+        lyrics.Follow(Now());
     }
 
     void SlideIn()
@@ -1129,11 +1504,16 @@ class PlayerWindow : Window
         return s / 60 + ":" + (s % 60).ToString("00");
     }
 
+    double Now()
+    {
+        double now = position + (paused ? 0 : (DateTime.UtcNow - positionAt).TotalSeconds);
+        return duration > 0 ? Math.Min(now, duration) : now;
+    }
+
     void ShowTime()
     {
         if (seek.Dragging) return;
-        double now = position + (paused ? 0 : (DateTime.UtcNow - positionAt).TotalSeconds);
-        if (duration > 0) now = Math.Min(now, duration);
+        double now = Now();
         time.Text = hasSong ? Clock(now) : "";
         total.Text = hasSong ? Clock(duration) : "";
         seek.Show(hasSong && duration > 0 ? now / duration : 0);
