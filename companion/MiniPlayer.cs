@@ -172,7 +172,8 @@ class Bar : FrameworkElement
 }
 
 /// <summary>A round icon button. Its icon is one shape, or several with a | between
-/// them; a shape that starts with "x,y:" is an arrow that points that way.</summary>
+/// them; a shape that starts with "x,y:" is an arrow that points that way, and one
+/// that starts with "spin:" turns around the middle.</summary>
 class IconButton : Border
 {
     readonly SolidColorBrush hover = new SolidColorBrush(Colors.White) { Opacity = 0 };
@@ -216,7 +217,7 @@ class IconButton : Border
             var p = e.GetPosition(this);
             bool inside = p.X >= 0 && p.Y >= 0 && p.X <= ActualWidth && p.Y <= ActualHeight;
             if (!inside) return;
-            Shoot();
+            Move();
             if (Click != null) Click();
         };
     }
@@ -245,8 +246,8 @@ class IconButton : Border
         if (first) return;
         // Arrows shoot, unless they just did for the click that caused this. Other
         // icons pop when they change, most of all when a song is liked.
-        if (!(shapes[0].Tag is Vector)) Ui.Scale(pop, outlined && active ? 0.4 : 0.7, 1, outlined && active ? 420 : 260, Ui.Spring);
-        else if ((DateTime.UtcNow - shotAt).TotalSeconds > 2) Shoot();
+        if (shapes[0].Tag == null) Ui.Scale(pop, outlined && active ? 0.4 : 0.7, 1, outlined && active ? 420 : 260, Ui.Spring);
+        else if ((DateTime.UtcNow - shotAt).TotalSeconds > 2) Move();
     }
 
     /// <summary>Shows these shapes. Those already there stay, as they may be moving.</summary>
@@ -265,7 +266,12 @@ class IconButton : Border
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
             };
-            if (part.Length > 1)
+            if (part[0] == "spin")
+            {
+                shape.Tag = part[0];
+                shape.RenderTransform = new RotateTransform(0, 12, 12);
+            }
+            else if (part.Length > 1)
             {
                 shape.Tag = Vector.Parse(part[0]);
                 shape.RenderTransform = new TranslateTransform();
@@ -286,15 +292,16 @@ class IconButton : Border
         }
     }
 
-    /// <summary>The arrows draw back, fly off the way they point, and return from
-    /// behind, one just after the other.</summary>
-    void Shoot()
+    /// <summary>Straight arrows draw back, fly off the way they point, and return
+    /// from behind, one just after the other. Arrows in a loop turn once.</summary>
+    void Move()
     {
         shotAt = DateTime.UtcNow;
         if (!SystemParameters.ClientAreaAnimation) return;
         int delay = 0;
         foreach (var shape in shapes)
         {
+            if (shape.RenderTransform is RotateTransform) Spin((RotateTransform)shape.RenderTransform);
             if (!(shape.Tag is Vector)) continue;
             var way = (Vector)shape.Tag;
             shape.RenderTransform.BeginAnimation(TranslateTransform.XProperty, Flight(way.X, delay));
@@ -307,6 +314,18 @@ class IconButton : Border
             shape.BeginAnimation(OpacityProperty, fade);
             delay += 70;
         }
+    }
+
+    static void Spin(RotateTransform turn)
+    {
+        double angle = turn.Angle % 360;
+        bool still = angle < 30;
+        var spin = new DoubleAnimationUsingKeyFrames();
+        spin.KeyFrames.Add(new DiscreteDoubleKeyFrame(angle, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        if (still) Key(spin, -28, 110, Ui.Smooth);
+        // Pressed again while turning: on to the end of one more turn.
+        Key(spin, still ? 360 : 720, still ? 720 : 800, new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 });
+        turn.BeginAnimation(RotateTransform.AngleProperty, spin);
     }
 
     static DoubleAnimationUsingKeyFrames Flight(double way, int delay)
@@ -619,7 +638,7 @@ class PlayerWindow : Window
     const string Next = "M6 18l8.5-6L6 6zM16 6v12h2V6z";
     const string Previous = "M6 6h2v12H6zM9.5 12l8.5 6V6z";
     const string Shuffle = "1,-1:M14.5 4l2 2L4 18.6 5.4 20 18 7.500l2 2V4z|1,1:M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.8 13.4l-1.4 1.4 3.1 3.2-2 2H20v-5.500l-2 2z";
-    const string Repeat = "1,0:M7 7h10v3l4-4-4-4v3H5v6h2z|-1,0:M17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
+    const string Repeat = "spin:M7 7h10v3l4-4-4-4v3H5v6h2z|spin:M17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
     const string RepeatOne = Repeat + "|M13 15V9h-1l-2 1v1h1.5v4z";
     const string Thumb = "M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2.76a2 2 0 0 0 1.79 -1.11L12 2a3.13 3.13 0 0 1 3 3.88z";
     const string Sliders = "M3 17v2h6v-2zM3 5v2h10V5zM13 21v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zM21 13v-2H11v2zM15 9h2V7h4V5h-4V3h-2z";
