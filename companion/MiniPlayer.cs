@@ -1,7 +1,8 @@
 // The floating player window. Chrome starts this program when the extension
 // opens the player (native messaging) and they exchange JSON over stdin/stdout:
 //   extension -> window: the player state from player.js, or null
-//   window -> extension: { "action": "toggle" | "seek" | ..., "value": number }
+//   window -> extension: { "action": "toggle" | "seek" | ..., "value": number },
+//                        and once { "action": "ready" } when it is on the screen
 // Written for the C# 5 compiler that is part of Windows, see install.ps1.
 
 using System;
@@ -675,6 +676,11 @@ class PlayerWindow : Window
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         timer.Tick += delegate { ShowTime(); KeepOnTop(); settings.CloseWhenLeft(IsMouseOver); };
         timer.Start();
+        // Quicker, as a game that comes to the front does not wait.
+        var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        watch.Tick += delegate { StepAside(GameHasScreen()); };
+        watch.Start();
+        ContentRendered += delegate { Program.Send("ready", 0); };
         SetState(null);
         Loaded += delegate { Ui.Animate(root, OpacityProperty, 0, 1, 260); };
     }
@@ -1085,6 +1091,12 @@ class PlayerWindow : Window
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Edges edges);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, int otherwise);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -1129,9 +1141,56 @@ class PlayerWindow : Window
         return new IntPtr(1);
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size; public Edges Screen, WorkArea; public int Flags; }
+
+    /// <summary>Whether a game in exclusive fullscreen is in front. Windows also
+    /// reports one that waits in the background, so its window counts too.</summary>
+    static bool GameHasScreen()
+    {
+        const int Direct3DFullScreen = 3;
+        int state;
+        return SHQueryUserNotificationState(out state) == 0 && state == Direct3DFullScreen
+            && FillsScreen(GetForegroundWindow());
+    }
+
+    static bool FillsScreen(IntPtr window)
+    {
+        Edges edges;
+        if (window == IntPtr.Zero || !GetWindowRect(window, out edges)) return false;
+        var name = new StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        if (name.ToString() == "Progman" || name.ToString() == "WorkerW") return false; // the desktop
+        var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        return GetMonitorInfo(MonitorFromWindow(window, 2), ref info) && edges.Equals(info.Screen);
+    }
+
+    IntPtr game;          // that had the screen last
+    DateTime gameHadScreen;
+
+    /// <summary>Such a game gets thrown back to the desktop by a window on top of it,
+    /// so the player goes away until the game has let go of the screen.</summary>
+    void StepAside(bool gameHasScreen)
+    {
+        if (gameHasScreen)
+        {
+            game = GetForegroundWindow();
+            gameHadScreen = DateTime.UtcNow;
+            settings.IsOpen = false;
+            if (IsVisible) Hide();
+            return;
+        }
+        if (IsVisible) return;
+        // A game that just came to the front loses the screen for a few seconds
+        // before it has it for good. Longer means that it became a normal window.
+        double wait = GetForegroundWindow() == game ? 6 : 0.6;
+        if ((DateTime.UtcNow - gameHadScreen).TotalSeconds >= wait) Show();
+    }
+
     void KeepOnTop()
     {
-        if (settings.IsOpen) return; // or the player would cover its own menu
+        StepAside(GameHasScreen());
+        if (!IsVisible || settings.IsOpen) return; // or the player would cover its own menu
         // Some borderless games also mark themselves topmost: go above them again.
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero) SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);

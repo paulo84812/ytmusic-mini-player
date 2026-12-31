@@ -107,6 +107,20 @@ input[type="range"] {
 #message { margin: 4px 0 14px; color: var(--muted); }
 footer { padding: 0 16px 16px; }
 #float { width: 100%; }
+#float.loading { cursor: progress; }
+#float.loading::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid rgb(255 255 255 / .35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: spin 800ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 #launch, #float {
   padding: 9px 16px;
   border-radius: 18px;

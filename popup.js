@@ -89,7 +89,12 @@
   });
 
   $('float').addEventListener('click', async () => {
+    $('float').disabled = true;
+    $('float').classList.add('loading');
+    $('float').textContent = 'Opening…';
     const { error } = await chrome.runtime.sendMessage({ type: 'open-player' });
+    $('float').disabled = false;
+    $('float').classList.remove('loading');
     if (error) $('float').textContent = error;
     else window.close();
   });

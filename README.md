@@ -31,7 +31,7 @@ Click **Open floating player** in the popup, or the red **Floating player** butt
 
 Chrome cannot open such a window itself, so `companion/MiniPlayer.cs` provides it. `install.cmd` builds it with the compiler included in Windows and registers it for this extension only. Run `install.cmd` again if you move this folder or change that file; `uninstall.cmd` disconnects it.
 
-For games, set the display mode to **Borderless** or **Windowed**. Exclusive fullscreen draws over every other window, including this one.
+To see the player in a game, set the display mode to **Borderless**, **Windowed Fullscreen** or **Windowed**. In exclusive fullscreen the player hides itself, as a window on top would throw the game back to the desktop, and returns when you leave the game.
 
 ## Shortcuts
 

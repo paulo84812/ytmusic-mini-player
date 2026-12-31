@@ -10,10 +10,14 @@ function openPlayer() {
   return new Promise((resolve) => {
     const opened = chrome.runtime.connectNative(HOST);
     port = opened;
-    // Chrome reports a missing window program by disconnecting right away.
-    const ready = setTimeout(() => resolve({}), 700);
+    // The window says when it is on the screen; don't wait for that forever.
+    const ready = setTimeout(() => resolve({}), 8000);
     const timer = setInterval(updatePlayer, 1000);
-    opened.onMessage.addListener(({ action, value }) => handleAction(action, value));
+    opened.onMessage.addListener(({ action, value }) => {
+      if (action !== 'ready') return handleAction(action, value);
+      clearTimeout(ready);
+      resolve({});
+    });
     opened.onDisconnect.addListener(() => {
       const reason = chrome.runtime.lastError?.message;
       if (reason) console.warn('Floating player:', reason);
