@@ -787,8 +787,6 @@ class LyricsView : Canvas
     DateTime lookingUntil; // the user scrolled away
 
     public bool Timed { get { return lines.Count > 0 && lines[0].Time >= 0; } }
-    /// <summary>What is being sung, or "".</summary>
-    public string Current { get { return Timed && current >= 0 ? lines[current].Text : ""; } }
 
     public LyricsView()
     {
@@ -865,7 +863,7 @@ class LyricsView : Canvas
         Width = panel.Width = w;
         Height = h;
         edges.EndPoint = new Point(0, h);
-        TextBlock.SetFontSize(panel, Math.Max(14, Math.Min(34, Math.Min(w / 14, h / 7))));
+        TextBlock.SetFontSize(panel, Math.Max(13, Math.Min(34, Math.Min(w / 13, h / 7))));
         Center(0);
     }
 
@@ -993,8 +991,8 @@ class PlayerWindow : Window
         Topmost = true;
         ShowActivated = false;
         ShowInTaskbar = false;
-        MinWidth = 220;
-        MinHeight = 64;
+        MinWidth = SmallestWidth;
+        MinHeight = SmallestHeight;
         Background = Ui.Dark;
         UseLayoutRounding = true;
         WindowChrome.SetWindowChrome(this, new WindowChrome
@@ -1005,6 +1003,7 @@ class PlayerWindow : Window
             CornerRadius = new CornerRadius(0),
         });
         RestorePlace();
+        FitLyrics();
 
         foreach (UIElement e in new UIElement[] { glows[0], glows[1], shade }) ambient.Children.Add(e);
         foreach (var e in new[] { cover, oldCover })
@@ -1029,7 +1028,7 @@ class PlayerWindow : Window
         close.Click += Close;
         gear.Click += settings.Toggle;
         settings.PlacementTarget = this;
-        settings.Changed += delegate { FindLyrics(); Arrange(); };
+        settings.Changed += delegate { FitLyrics(); FindLyrics(); Arrange(); };
         // Also on right-click, for when the player is tiny.
         MouseRightButtonUp += delegate { settings.Toggle(); };
         PreviewMouseLeftButtonDown += delegate { if (!gear.IsMouseOver) settings.IsOpen = false; };
@@ -1076,7 +1075,7 @@ class PlayerWindow : Window
         watch.Tick += delegate { StepAside(GameHasScreen()); };
         watch.Start();
         var singing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        singing.Tick += delegate { if (settings.Lyrics && hasSong && !seek.Dragging) { lyrics.Follow(Now()); ShowArtist(); } };
+        singing.Tick += delegate { if (settings.Lyrics && hasSong && !seek.Dragging) { lyrics.Follow(Now()); } };
         singing.Start();
         ContentRendered += delegate { Program.Send("ready", 0); };
         SetState(null);
@@ -1110,10 +1109,17 @@ class PlayerWindow : Window
         bool roomy = tall || h >= 150;
         // Wide only if all five buttons fit beside the cover.
         bool wide = h <= w * 0.6 && w - WideCover(w, h) - 44 >= 168;
-        bool reading = roomy && settings.Lyrics, readingWide = reading && w >= 560 && h <= w * 0.6;
-        bool named = !reading || readingWide || h >= 300; // else the lyrics need the room
-        int newLayout = reading ? (readingWide ? 11 : named ? 10 : 12)
-            : tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h);
+        // With lyrics, the usual layout goes in the left part if it can fill that.
+        double part = Math.Max(230, Math.Min(w * 0.46, w - 210));
+        bool reading = roomy && settings.Lyrics;
+        bool beside = reading && w >= 440 && h <= Limit(part, h).Height;
+        if (beside)
+        {
+            tall = h >= Math.Max(part * 1.22, part * 0.7 + 146);
+            wide = h <= part * 0.6 && part - WideCover(part, h) - 44 >= 168;
+        }
+        int newLayout = (tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h)) + (beside ? 10 : 0);
+        if (reading && !beside) newLayout = 20;
         if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
         {
             var parts = new List<FrameworkElement>();
@@ -1128,18 +1134,23 @@ class PlayerWindow : Window
         // The cover sinks back a little while paused.
         double size = paused && roomy ? 0.93 : 1;
         if (size != coverSize) Ui.Scale(coverScale, null, coverSize = size, 380, Ui.Spring);
-        if (roomy) Ui.Show(artist, named);
-        Ui.Show(title, named);
-        Ui.Show(like, roomy && named);
+        if (roomy) Ui.Show(artist, true);
         Ui.Show(lyrics, reading, 260);
-        foreach (UIElement e in new UIElement[] { cover, oldCover }) Ui.Show(e, !reading || newLayout == 10);
-        foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat }) Ui.Show(e, roomy);
+        foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat, like }) Ui.Show(e, roomy);
         words.Set(Microphone, "Lyrics", settings.Lyrics);
-        ShowArtist();
         artist.TextAlignment = title.TextAlignment = TextAlignment.Left;
 
-        if (readingWide) ArrangeLyricsWide(w, h);
-        else if (reading) ArrangeLyrics(w, h, named, hover);
+        if (reading && !beside) ArrangeLyrics(w, h);
+        else if (beside)
+        {
+            if (tall) ArrangeTall(part, h);
+            else if (wide) ArrangeWide(part, h);
+            else ArrangeCard(part, h, hover);
+            lyrics.Fit(part + 8, 26, w - part - 22, h - 38);
+            close.Place(w - 26, 3, 20);
+            gear.Place(w - 48, 3, 20);
+            if (!Ui.IsShown(words) || Canvas.GetTop(words) < 4) words.Place(w - 70, 3, 20);
+        }
         else if (tall) ArrangeTall(w, h);
         else if (roomy && wide) ArrangeWide(w, h);
         else if (roomy) ArrangeCard(w, h, hover);
@@ -1148,38 +1159,43 @@ class PlayerWindow : Window
         seek.InvalidateVisual();
     }
 
-    /// <summary>Lyrics above the controls, which leave out the song and the volume
-    /// if there is little room.</summary>
-    void ArrangeLyrics(double w, double h, bool named, bool hover)
+    /// <summary>The cover with the lyrics to its right, above the controls. The song
+    /// goes below the cover if that leaves the cover big, else in a row of its own.</summary>
+    void ArrangeLyrics(double w, double h)
     {
         double pad = Math.Max(14, Math.Min(w, h) * 0.035), inner = w - 2 * pad;
-        double k = Math.Max(0.75, Math.Min(1.8, Math.Min(w / 300, h / 520)));
-        double y = h - pad * 0.8 - (named ? 152 : 78) * k;
-        lyrics.Fit(pad, 28, inner, y - 28 - 8);
-        if (named)
-        {
-            PlaceCover(pad, y, 40 * k, 40 * k, 5 * k);
-            PlaceText(title, pad + 50 * k, y, inner - 124 * k, 15 * k);
-            PlaceText(artist, pad + 50 * k, y + 21 * k, inner - 124 * k, 12.5 * k);
-            like.Place(w - pad - 32 * k, y + 4 * k, 32 * k);
-            words.Place(w - pad - 66 * k, y + 4 * k, 32 * k);
-            y += 48 * k;
-        }
-        else words.Place(w - 70, 3, 20);
-        Ui.Show(words, named || hover);
+        double k = Math.Max(0.75, Math.Min(1.8, Math.Min(w / 300, h / 330)));
+        double room = h - 1.8 * pad - 114 * k, y = pad + room + 10 * k;
         PlaceSeek(pad, y, inner, k);
         PlaceButtons(pad, y + 34 * k, inner, k, true);
-        if (named) PlaceVolume(pad, y + 84 * k, inner, k);
-        else foreach (UIElement e in new UIElement[] { speaker, volume }) Ui.Show(e, false);
+        PlaceVolume(pad, y + 84 * k, inner, k);
+
+        double side = Math.Min(inner * 0.46, room - 84 * k);
+        if (side >= inner * 0.4)
+        {
+            y = pad + (room - side - 84 * k) / 2;
+            PlaceCover(pad, y, side, side, 8);
+            y += side + 8 * k;
+            PlaceText(title, pad, y, side, 15 * k);
+            PlaceText(artist, pad, y + 21 * k, side, 12.5 * k);
+            like.Place(pad - 6 * k, y + 43 * k, 32 * k);
+            words.Place(pad + 30 * k, y + 43 * k, 32 * k);
+        }
+        else
+        {
+            room -= 46 * k;
+            side = Math.Min(inner * 0.46, room);
+            PlaceCover(pad, pad + (room - side) / 2, side, side, 8);
+            y = pad + room + 8 * k;
+            PlaceText(title, pad, y, inner - 76 * k, 15 * k);
+            PlaceText(artist, pad, y + 21 * k, inner - 76 * k, 12.5 * k);
+            like.Place(w - pad - 32 * k, y + 4 * k, 32 * k);
+            words.Place(w - pad - 68 * k, y + 4 * k, 32 * k);
+        }
+        Ui.Show(words, true);
+        lyrics.Fit(pad + side + 12, 24, w - 2 * pad - side - 12, pad + room - 24);
         close.Place(w - 26, 3, 20);
         gear.Place(w - 48, 3, 20);
-    }
-
-    void ArrangeLyricsWide(double w, double h)
-    {
-        double pad = 14, inner = Math.Max(220, Math.Min(420, w * 0.38)), x = w - pad - inner;
-        lyrics.Fit(pad + 4, 10, x - 24 - pad - 4, h - 20);
-        ArrangeBeside(x, inner, w, h);
     }
 
     void ArrangeTall(double w, double h)
@@ -1215,13 +1231,7 @@ class PlayerWindow : Window
         double pad = 14;
         double side = WideCover(w, h);
         PlaceCover(pad, (h - side) / 2, side, side, 10);
-        double x = pad + side + 16;
-        ArrangeBeside(x, w - x - pad, w, h);
-    }
-
-    /// <summary>The song and all controls, to the right of the cover or lyrics.</summary>
-    void ArrangeBeside(double x, double inner, double w, double h)
-    {
+        double x = pad + side + 16, inner = w - x - pad;
         double k = Math.Max(0.8, Math.Min(2.4, Math.Min(inner / 230, h / 190)));
         double y = (h - 158 * k) / 2;
         PlaceText(title, x, y, inner - 76 * k, 16 * k);
@@ -1400,8 +1410,7 @@ class PlayerWindow : Window
         string newTitle = hasSong ? Text(state, "title") : "Nothing is playing";
         bool newSong = newTitle != title.Text;
         title.Text = newTitle;
-        artistName = hasSong ? Text(state, "artist") : "Press play to start";
-        ShowArtist();
+        artist.Text = hasSong ? Text(state, "artist") : "Press play to start";
         if (newSong) SlideIn();
         toggle.Set(paused ? Play : Pause, paused ? "Play" : "Pause", false);
         if (hasSong)
@@ -1429,24 +1438,13 @@ class PlayerWindow : Window
         if (wasPaused != paused) Arrange();
     }
 
-    string artistName = "";
-
-    /// <summary>The smallest layouts have no lyrics view, so there the line that is
-    /// being sung takes the place of the artist.</summary>
-    void ShowArtist()
-    {
-        string line = settings.Lyrics && hasSong && layout >= 4 && layout < 10 ? lyrics.Current : "";
-        string text = line != "" ? line : artistName;
-        if (artist.Text != text) artist.Text = text;
-    }
-
     string lyricsSong, seenSong = ""; // lyricsSong is "?" until the length is known
     readonly Dictionary<string, List<LyricLine>> knownLyrics = new Dictionary<string, List<LyricLine>>();
 
     /// <summary>Gets the lyrics of this song, but only while they are turned on.</summary>
     void FindLyrics()
     {
-        string song = hasSong ? title.Text + "\n" + artistName : "";
+        string song = hasSong ? title.Text + "\n" + artist.Text : "";
         // Right after a change the page may still give the length of the last song.
         bool settled = song == seenSong && duration > 0;
         seenSong = song;
@@ -1462,7 +1460,7 @@ class PlayerWindow : Window
         }
         lyricsSong = song;
         lyrics.Say("Looking for lyrics\u2026");
-        string name = title.Text, by = artistName;
+        string name = title.Text, by = artist.Text;
         double length = duration;
         ThreadPool.QueueUserWorkItem(delegate
         {
@@ -1744,6 +1742,60 @@ class PlayerWindow : Window
         catch (IOException) { }      // first run
         catch (FormatException) { }
         catch (IndexOutOfRangeException) { }
+    }
+
+    const double SmallestWidth = 220, SmallestHeight = 64, LyricsWidth = 300, LyricsHeight = 250;
+    Rect beforeLyrics = Rect.Empty, forLyrics;
+
+    /// <summary>Lyrics need some room, so a small player grows for them and goes
+    /// back when they are turned off, unless it was resized since.</summary>
+    void FitLyrics()
+    {
+        if (settings.Lyrics == (MinWidth == LyricsWidth)) return;
+        if (!settings.Lyrics)
+        {
+            MinWidth = SmallestWidth;
+            MinHeight = SmallestHeight;
+            if (!beforeLyrics.IsEmpty && Math.Abs(ActualWidth - forLyrics.Width) < 1.5 && Math.Abs(ActualHeight - forLyrics.Height) < 1.5)
+            {
+                Width = beforeLyrics.Width;
+                Height = beforeLyrics.Height;
+                if (Math.Abs(Left - forLyrics.X) < 1.5 && Math.Abs(Top - forLyrics.Y) < 1.5)
+                {
+                    Left = beforeLyrics.X;
+                    Top = beforeLyrics.Y;
+                }
+            }
+            return;
+        }
+        beforeLyrics = Rect.Empty;
+        if (Width < LyricsWidth || Height < LyricsHeight)
+        {
+            beforeLyrics = new Rect(Left, Top, Width, Height);
+            Size size = Limit(Math.Max(Width, LyricsWidth), Math.Max(Height, LyricsHeight));
+            Rect screen = ScreenArea();
+            forLyrics = new Rect(Math.Max(screen.Left, Math.Min(Left, screen.Right - size.Width)),
+                Math.Max(screen.Top, Math.Min(Top, screen.Bottom - size.Height)), size.Width, size.Height);
+            Left = forLyrics.X;
+            Top = forLyrics.Y;
+            Width = forLyrics.Width;
+            Height = forLyrics.Height;
+        }
+        MinWidth = LyricsWidth;
+        MinHeight = LyricsHeight;
+    }
+
+    /// <summary>The screen that the player is on, or all of them before it is shown.</summary>
+    Rect ScreenArea()
+    {
+        var source = PresentationSource.FromVisual(this);
+        var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (source == null || !GetMonitorInfo(MonitorFromWindow(new WindowInteropHelper(this).Handle, 2), ref info))
+            return new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        double scale = source.CompositionTarget.TransformToDevice.M11;
+        return new Rect(info.WorkArea.Left / scale, info.WorkArea.Top / scale,
+            (info.WorkArea.Right - info.WorkArea.Left) / scale, (info.WorkArea.Bottom - info.WorkArea.Top) / scale);
     }
 
     void SavePlace()

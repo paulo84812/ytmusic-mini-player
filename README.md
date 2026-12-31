@@ -26,7 +26,7 @@ Click **Open floating player** in the popup, or the red **Floating player** butt
 
 - Drag it anywhere, and drag any edge to resize it. It can be as big as you like; only very long or very thin shapes are held back. It remembers its place and size.
 - Tall shows the big cover, wide puts the cover beside the controls, square-ish puts the controls below a smaller cover, and small is a strip with the song and small buttons.
-- The microphone button shows the lyrics. Click a line to jump to it, or scroll to look around. The smallest sizes show the line being sung in place of the artist. Songs without timed lyrics show plain text, and some have none.
+- The microphone button shows the lyrics to the right of the cover. Click a line to jump to it, or scroll to look around. A small player grows to 300 x 250 for them, and goes back when you turn them off. Songs without timed lyrics show plain text, and some have none.
 - Scroll over it to change the volume.
 - The settings button on hover (or a right-click) changes the button color and turns the ambient light on or off.
 - It stays open when the YouTube Music tab is refreshed or closed. It closes with its X, with Chrome, or when the extension is reloaded.
