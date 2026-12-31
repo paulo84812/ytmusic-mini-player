@@ -173,7 +173,7 @@ class Bar : FrameworkElement
 
 /// <summary>A round icon button. Its icon is one shape, or several with a | between
 /// them; a shape that starts with "x,y:" is an arrow that points that way, and one
-/// that starts with "spin:" turns around the middle.</summary>
+/// of "loop:n" is an arrow on a square track, see Loop.</summary>
 class IconButton : Border
 {
     readonly SolidColorBrush hover = new SolidColorBrush(Colors.White) { Opacity = 0 };
@@ -256,7 +256,10 @@ class IconButton : Border
         for (int i = 0; i < parts.Length; i++)
         {
             string[] part = parts[i].Split(':');
-            var data = Geometry.Parse(part[part.Length - 1]);
+            bool loop = part[0] == "loop";
+            if (loop && i < shapes.Count) continue;
+            double start = loop ? double.Parse(part[1], CultureInfo.InvariantCulture) : 0;
+            var data = loop ? Loop(start) : Geometry.Parse(part[part.Length - 1]);
             if (i < shapes.Count) { shapes[i].Data = data; continue; }
             var shape = new Path
             {
@@ -266,11 +269,7 @@ class IconButton : Border
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
             };
-            if (part[0] == "spin")
-            {
-                shape.Tag = part[0];
-                shape.RenderTransform = new RotateTransform(0, 12, 12);
-            }
+            if (loop) shape.Tag = start;
             else if (part.Length > 1)
             {
                 shape.Tag = Vector.Parse(part[0]);
@@ -293,7 +292,7 @@ class IconButton : Border
     }
 
     /// <summary>Straight arrows draw back, fly off the way they point, and return
-    /// from behind, one just after the other. Arrows in a loop turn once.</summary>
+    /// from behind, one just after the other. Those on a track do a lap.</summary>
     void Move()
     {
         shotAt = DateTime.UtcNow;
@@ -301,7 +300,7 @@ class IconButton : Border
         int delay = 0;
         foreach (var shape in shapes)
         {
-            if (shape.RenderTransform is RotateTransform) Spin((RotateTransform)shape.RenderTransform);
+            if (shape.Tag is double) Lap(shape);
             if (!(shape.Tag is Vector)) continue;
             var way = (Vector)shape.Tag;
             shape.RenderTransform.BeginAnimation(TranslateTransform.XProperty, Flight(way.X, delay));
@@ -316,16 +315,65 @@ class IconButton : Border
         }
     }
 
-    static void Spin(RotateTransform turn)
+    // The track of the repeat arrows: clockwise from the bottom left corner.
+    const double Side = 12, Track = 4 * Side;
+
+    static Point OnTrack(double at)
     {
-        double angle = turn.Angle % 360;
-        bool still = angle < 30;
-        var spin = new DoubleAnimationUsingKeyFrames();
-        spin.KeyFrames.Add(new DiscreteDoubleKeyFrame(angle, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        if (still) Key(spin, -28, 110, Ui.Smooth);
-        // Pressed again while turning: on to the end of one more turn.
-        Key(spin, still ? 360 : 720, still ? 720 : 800, new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 });
-        turn.BeginAnimation(RotateTransform.AngleProperty, spin);
+        at = (at % Track + Track) % Track;
+        double along = at % Side;
+        switch ((int)(at / Side))
+        {
+            case 0: return new Point(6, 18 - along);
+            case 1: return new Point(6 + along, 6);
+            case 2: return new Point(18, 6 + along);
+            default: return new Point(18 - along, 18);
+        }
+    }
+
+    /// <summary>An arrow whose tail is this far along the track. Its line bends
+    /// around the corners, and its head turns while it passes one.</summary>
+    static Geometry Loop(double tail)
+    {
+        double neck = tail + 16;
+        var line = new PathFigure { StartPoint = OnTrack(tail) };
+        for (double corner = (Math.Floor(tail / Side) + 1) * Side; corner < neck; corner += Side)
+            line.Segments.Add(new LineSegment(OnTrack(corner), true));
+        line.Segments.Add(new LineSegment(OnTrack(neck), true));
+        var body = new PathGeometry(new[] { line }).GetWidenedPathGeometry(new Pen(Brushes.White, 2));
+
+        Point at = OnTrack(neck);
+        Vector ahead = OnTrack(neck + 0.9) - OnTrack(neck - 3);
+        ahead.Normalize();
+        var across = new Vector(-ahead.Y, ahead.X);
+        // Smaller away from its resting places, to stay clear of the 1 in the middle.
+        double away = Math.Sin(Math.PI * (neck - 23) / 24), size = 4 - 1.2 * away * away;
+        var head = new PathFigure(at + across * size, new[]
+        {
+            new LineSegment(at + ahead * size, false),
+            new LineSegment(at - across * size, false),
+        }, true);
+        return Geometry.Combine(body, new PathGeometry(new[] { head }), GeometryCombineMode.Union, null);
+    }
+
+    /// <summary>How far an arrow has gone from its place on the track.</summary>
+    static readonly DependencyProperty TravelProperty = DependencyProperty.RegisterAttached("Travel", typeof(double),
+        typeof(IconButton), new PropertyMetadata(0.0, delegate(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var arrow = (Path)d;
+            arrow.Data = Loop((double)arrow.Tag + (double)e.NewValue);
+        }));
+
+    static void Lap(Path arrow)
+    {
+        double travel = (double)arrow.GetValue(TravelProperty) % Track;
+        bool still = travel <= 0;
+        var lap = new DoubleAnimationUsingKeyFrames();
+        lap.KeyFrames.Add(new DiscreteDoubleKeyFrame(travel, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        if (still) Key(lap, -2.5, 110, Ui.Smooth);
+        // Pressed again on the way: on to the end of one more lap.
+        Key(lap, still ? Track : 2 * Track, still ? 900 : 1000, new SineEase { EasingMode = EasingMode.EaseInOut });
+        arrow.BeginAnimation(TravelProperty, lap);
     }
 
     static DoubleAnimationUsingKeyFrames Flight(double way, int delay)
@@ -638,7 +686,7 @@ class PlayerWindow : Window
     const string Next = "M6 18l8.5-6L6 6zM16 6v12h2V6z";
     const string Previous = "M6 6h2v12H6zM9.5 12l8.5 6V6z";
     const string Shuffle = "1,-1:M14.5 4l2 2L4 18.6 5.4 20 18 7.500l2 2V4z|1,1:M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.8 13.4l-1.4 1.4 3.1 3.2-2 2H20v-5.500l-2 2z";
-    const string Repeat = "spin:M7 7h10v3l4-4-4-4v3H5v6h2z|spin:M17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
+    const string Repeat = "loop:7|loop:31";
     const string RepeatOne = Repeat + "|M13 15V9h-1l-2 1v1h1.5v4z";
     const string Thumb = "M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2.76a2 2 0 0 0 1.79 -1.11L12 2a3.13 3.13 0 0 1 3 3.88z";
     const string Sliders = "M3 17v2h6v-2zM3 5v2h10V5zM13 21v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zM21 13v-2H11v2zM15 9h2V7h4V5h-4V3h-2z";
