@@ -760,13 +760,15 @@ static class LyricsFinder
                 });
         }
         lines.Sort(delegate(LyricLine a, LyricLine b) { return a.Time.CompareTo(b.Time); });
+        for (int i = lines.Count - 1; i > 0; i--)
+            if (lines[i].Text == "\u266A" && lines[i - 1].Text == "\u266A") lines.RemoveAt(i);
         return lines.Count > 0 ? lines : null;
     }
 
     static List<LyricLine> Plain(string text)
     {
         var lines = new List<LyricLine>();
-        foreach (string line in text.Split('\n')) lines.Add(new LyricLine { Time = -1, Text = line.Trim() });
+        foreach (string line in text.Trim().Split('\n')) lines.Add(new LyricLine { Time = -1, Text = line.Trim() });
         return lines;
     }
 }
@@ -780,6 +782,7 @@ class LyricsView : Canvas
     readonly List<TextBlock> blocks = new List<TextBlock>();
     // In pixels, as the text itself is much higher than this view.
     readonly LinearGradientBrush edges = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute };
+    readonly GradientStop top = new GradientStop(Colors.Black, 0), bottom = new GradientStop(Colors.Black, 1);
     List<LyricLine> lines = new List<LyricLine>();
     double[] light = new double[0];
     int current = -1;
@@ -794,19 +797,28 @@ class LyricsView : Canvas
         Background = Brushes.Transparent;
         panel.RenderTransform = scroll;
         Children.Add(panel);
-        edges.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
+        edges.GradientStops.Add(top);
         edges.GradientStops.Add(new GradientStop(Colors.Black, 0.14));
         edges.GradientStops.Add(new GradientStop(Colors.Black, 0.8));
-        edges.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        edges.GradientStops.Add(bottom);
         OpacityMask = edges;
         MouseWheel += delegate(object s, MouseWheelEventArgs e)
         {
             if (lines.Count == 0) return; // changes the volume, as elsewhere
             e.Handled = true;
             lookingUntil = DateTime.UtcNow.AddSeconds(3);
-            double lowest = Math.Min(Height * Middle, Height * Middle - panel.ActualHeight);
-            ScrollTo(Math.Max(lowest, Math.Min(Height * Middle, target + e.Delta * 0.6)), 220);
+            ScrollTo(target + e.Delta * 0.6, 220);
         };
+    }
+
+    /// <summary>Comes in once the controls have moved out of the way.</summary>
+    public void Enter()
+    {
+        var fade = new DoubleAnimationUsingKeyFrames();
+        fade.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        fade.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230))));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(430))));
+        BeginAnimation(OpacityProperty, fade);
     }
 
     public void Say(string message)
@@ -875,15 +887,27 @@ class LyricsView : Canvas
             if (blocks.Count == 0 || double.IsNaN(Height)) return;
             if (DateTime.UtcNow < lookingUntil) return;
             var block = blocks[Math.Max(0, current)];
-            double top = VisualTreeHelper.GetOffset(block).Y;
-            ScrollTo(lines.Count > 0 && !Timed ? Height * 0.16 : Height * Middle - top - block.ActualHeight / 2, ms);
+            double place = VisualTreeHelper.GetOffset(block).Y + block.ActualHeight / 2;
+            ScrollTo(lines.Count > 0 && !Timed ? 0 : Height * Middle - place, ms);
         }));
     }
 
+    /// <summary>Leaves no empty space above the first line or below the last one, and
+    /// fades out only the ends where there is more. A message goes anywhere.</summary>
     void ScrollTo(double y, int ms)
     {
+        double end = Math.Min(0, Height - panel.ActualHeight);
+        if (lines.Count > 0) y = Math.Max(end, Math.Min(0, y));
+        Fade(top, lines.Count > 0 && y < -1);
+        Fade(bottom, lines.Count > 0 && y > end + 1);
         target = y;
         Ui.Animate(scroll, TranslateTransform.YProperty, null, y, ms);
+    }
+
+    static void Fade(GradientStop edge, bool more)
+    {
+        edge.BeginAnimation(GradientStop.ColorProperty,
+            new ColorAnimation(more ? Colors.Transparent : Colors.Black, TimeSpan.FromMilliseconds(250)));
     }
 
     /// <summary>Called several times a second with the time in the song.</summary>
@@ -1120,7 +1144,8 @@ class PlayerWindow : Window
         }
         int newLayout = (tall ? 2 : roomy ? (wide ? 1 : 3) : 4 + (int)SmallKind(w, h)) + (beside ? 10 : 0);
         if (reading && !beside) newLayout = 20;
-        if (layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation)
+        bool moving = layout >= 0 && newLayout != layout && SystemParameters.ClientAreaAnimation;
+        if (moving)
         {
             var parts = new List<FrameworkElement>();
             foreach (FrameworkElement e in root.Children) if (e != ambient) parts.Add(e);
@@ -1135,7 +1160,8 @@ class PlayerWindow : Window
         double size = paused && roomy ? 0.93 : 1;
         if (size != coverSize) Ui.Scale(coverScale, null, coverSize = size, 380, Ui.Spring);
         if (roomy) Ui.Show(artist, true);
-        Ui.Show(lyrics, reading, 260);
+        Ui.Show(lyrics, reading, 0); // at once, as the controls move through here
+        if (reading && moving) lyrics.Enter();
         foreach (UIElement e in new UIElement[] { time, total, shuffle, repeat, like }) Ui.Show(e, roomy);
         words.Set(Microphone, "Lyrics", settings.Lyrics);
         artist.TextAlignment = title.TextAlignment = TextAlignment.Left;
@@ -1146,7 +1172,7 @@ class PlayerWindow : Window
             if (tall) ArrangeTall(part, h);
             else if (wide) ArrangeWide(part, h);
             else ArrangeCard(part, h, hover);
-            lyrics.Fit(part + 8, 26, w - part - 22, h - 38);
+            lyrics.Fit(part + 8, 18, w - part - 22, h - 32);
             close.Place(w - 26, 3, 20);
             gear.Place(w - 48, 3, 20);
             if (!Ui.IsShown(words) || Canvas.GetTop(words) < 4) words.Place(w - 70, 3, 20);
@@ -1178,8 +1204,8 @@ class PlayerWindow : Window
             y += side + 8 * k;
             PlaceText(title, pad, y, side, 15 * k);
             PlaceText(artist, pad, y + 21 * k, side, 12.5 * k);
-            like.Place(pad - 6 * k, y + 43 * k, 32 * k);
-            words.Place(pad + 30 * k, y + 43 * k, 32 * k);
+            words.Place(pad - 6 * k, y + 43 * k, 32 * k);
+            like.Place(pad + 30 * k, y + 43 * k, 32 * k);
         }
         else
         {
@@ -1193,7 +1219,7 @@ class PlayerWindow : Window
             words.Place(w - pad - 68 * k, y + 4 * k, 32 * k);
         }
         Ui.Show(words, true);
-        lyrics.Fit(pad + side + 12, 24, w - 2 * pad - side - 12, pad + room - 24);
+        lyrics.Fit(pad + side + 12, 18, w - 2 * pad - side - 12, pad + room - 18);
         close.Place(w - 26, 3, 20);
         gear.Place(w - 48, 3, 20);
     }
@@ -1262,9 +1288,9 @@ class PlayerWindow : Window
         bool underButtons = hover && top < 24; // the settings and close buttons
         PlaceText(title, x, top, width - (likeBelow ? (underButtons ? 34 : 0) : 36 * k), 16 * k);
         PlaceText(artist, x, top + 23 * k, width - (likeBelow ? 0 : 36 * k), 13 * k);
-        if (likeBelow) like.Place(x - 6 * k, top + 45 * k, 32 * k);
+        if (likeBelow) like.Place(x + 30 * k, top + 45 * k, 32 * k);
         else like.Place(w - pad - 32 * k, top + 8 * k, 32 * k);
-        if (likeBelow) words.Place(x + 30 * k, top + 45 * k, 32 * k);
+        if (likeBelow) words.Place(x - 6 * k, top + 45 * k, 32 * k);
         else words.Place(w - 70, 3, 20);
         Ui.Show(words, likeBelow || hover);
 
