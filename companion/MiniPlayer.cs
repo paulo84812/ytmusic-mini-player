@@ -171,21 +171,17 @@ class Bar : FrameworkElement
     }
 }
 
-/// <summary>A round icon button.</summary>
+/// <summary>A round icon button. Its icon is one shape, or several with a | between
+/// them; a shape that starts with "x,y:" is an arrow that points that way.</summary>
 class IconButton : Border
 {
     readonly SolidColorBrush hover = new SolidColorBrush(Colors.White) { Opacity = 0 };
     readonly ScaleTransform press = new ScaleTransform(), pop = new ScaleTransform();
     string shownData;
     bool shownActive;
-    readonly Path icon = new Path
-    {
-        Stretch = Stretch.None,
-        StrokeThickness = 1.9,
-        StrokeLineJoin = PenLineJoin.Round,
-        StrokeStartLineCap = PenLineCap.Round,
-        StrokeEndLineCap = PenLineCap.Round,
-    };
+    DateTime shotAt;
+    readonly List<Path> shapes = new List<Path>();
+    readonly Canvas canvas = new Canvas { Width = 24, Height = 24 };
     readonly Viewbox box = new Viewbox();
     readonly bool solid;
     readonly bool outlined; // a line drawing that is only filled while active
@@ -195,8 +191,6 @@ class IconButton : Border
     {
         this.solid = solid;
         this.outlined = outlined;
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(icon);
         box.Child = canvas;
         Child = box;
         Cursor = Cursors.Hand;
@@ -221,7 +215,9 @@ class IconButton : Border
             e.Handled = true;
             var p = e.GetPosition(this);
             bool inside = p.X >= 0 && p.Y >= 0 && p.X <= ActualWidth && p.Y <= ActualHeight;
-            if (inside && Click != null) Click();
+            if (!inside) return;
+            Shoot();
+            if (Click != null) Click();
         };
     }
 
@@ -235,15 +231,97 @@ class IconButton : Border
     public void Set(string data, string tip, bool active)
     {
         if (data == shownData && active == shownActive) return;
-        // The icon pops when it changes, most of all when a song is liked.
-        if (shownData != null) Ui.Scale(pop, outlined && active ? 0.4 : 0.7, 1, outlined && active ? 420 : 260, Ui.Spring);
+        bool first = shownData == null;
+        if (data != shownData) Draw(data.Split('|'), !first);
         shownData = data;
         shownActive = active;
-        icon.Data = Geometry.Parse(data);
         Brush brush = active ? Ui.Accent : solid ? Ui.Dark : Brushes.White;
-        icon.Fill = outlined && !active ? Brushes.Transparent : brush;
-        icon.Stroke = outlined ? brush : null;
+        foreach (var shape in shapes)
+        {
+            shape.Fill = outlined && !active ? Brushes.Transparent : brush;
+            shape.Stroke = outlined ? brush : null;
+        }
         ToolTip = tip;
+        if (first) return;
+        // Arrows shoot, unless they just did for the click that caused this. Other
+        // icons pop when they change, most of all when a song is liked.
+        if (!(shapes[0].Tag is Vector)) Ui.Scale(pop, outlined && active ? 0.4 : 0.7, 1, outlined && active ? 420 : 260, Ui.Spring);
+        else if ((DateTime.UtcNow - shotAt).TotalSeconds > 2) Shoot();
+    }
+
+    /// <summary>Shows these shapes. Those already there stay, as they may be moving.</summary>
+    void Draw(string[] parts, bool animate)
+    {
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string[] part = parts[i].Split(':');
+            var data = Geometry.Parse(part[part.Length - 1]);
+            if (i < shapes.Count) { shapes[i].Data = data; continue; }
+            var shape = new Path
+            {
+                Data = data,
+                StrokeThickness = 1.9,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            };
+            if (part.Length > 1)
+            {
+                shape.Tag = Vector.Parse(part[0]);
+                shape.RenderTransform = new TranslateTransform();
+            }
+            else if (animate) // such as the 1 of repeat one, between its arrows
+            {
+                var scale = new ScaleTransform(1, 1, 12, 12);
+                shape.RenderTransform = scale;
+                Ui.Scale(scale, 0, 1, 360, Ui.Spring);
+            }
+            shapes.Add(shape);
+            canvas.Children.Add(shape);
+        }
+        while (shapes.Count > parts.Length)
+        {
+            canvas.Children.Remove(shapes[shapes.Count - 1]);
+            shapes.RemoveAt(shapes.Count - 1);
+        }
+    }
+
+    /// <summary>The arrows draw back, fly off the way they point, and return from
+    /// behind, one just after the other.</summary>
+    void Shoot()
+    {
+        shotAt = DateTime.UtcNow;
+        if (!SystemParameters.ClientAreaAnimation) return;
+        int delay = 0;
+        foreach (var shape in shapes)
+        {
+            if (!(shape.Tag is Vector)) continue;
+            var way = (Vector)shape.Tag;
+            shape.RenderTransform.BeginAnimation(TranslateTransform.XProperty, Flight(way.X, delay));
+            shape.RenderTransform.BeginAnimation(TranslateTransform.YProperty, Flight(way.Y, delay));
+            var fade = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(delay) };
+            Key(fade, 1, 130, null);
+            Key(fade, 0, 220, null);
+            Key(fade, 0, 240, null);
+            Key(fade, 1, 380, null);
+            shape.BeginAnimation(OpacityProperty, fade);
+            delay += 70;
+        }
+    }
+
+    static DoubleAnimationUsingKeyFrames Flight(double way, int delay)
+    {
+        var flight = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(delay) };
+        Key(flight, way * -2.5, 80, Ui.Smooth);
+        Key(flight, way * 15, 220, new CubicEase { EasingMode = EasingMode.EaseIn });
+        flight.KeyFrames.Add(new DiscreteDoubleKeyFrame(way * -13, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230))));
+        Key(flight, 0, 560, Ui.Spring);
+        return flight;
+    }
+
+    static void Key(DoubleAnimationUsingKeyFrames animation, double value, int ms, IEasingFunction ease)
+    {
+        animation.KeyFrames.Add(new EasingDoubleKeyFrame(value, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms)), ease));
     }
 
     public void Place(double x, double y, double size)
@@ -540,9 +618,9 @@ class PlayerWindow : Window
     const string Pause = "M6 5h4v14H6zM14 5h4v14h-4z";
     const string Next = "M6 18l8.5-6L6 6zM16 6v12h2V6z";
     const string Previous = "M6 6h2v12H6zM9.5 12l8.5 6V6z";
-    const string Shuffle = "M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.500l2 2V4zM14.8 13.4l-1.4 1.4 3.1 3.2-2 2H20v-5.500l-2 2z";
-    const string Repeat = "M7 7h10v3l4-4-4-4v3H5v6h2zM17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
-    const string RepeatOne = Repeat + "M13 15V9h-1l-2 1v1h1.5v4z";
+    const string Shuffle = "1,-1:M14.5 4l2 2L4 18.6 5.4 20 18 7.500l2 2V4z|1,1:M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.8 13.4l-1.4 1.4 3.1 3.2-2 2H20v-5.500l-2 2z";
+    const string Repeat = "1,0:M7 7h10v3l4-4-4-4v3H5v6h2z|-1,0:M17 17H7v-3l-4 4 4 4v-3h12v-6h-2z";
+    const string RepeatOne = Repeat + "|M13 15V9h-1l-2 1v1h1.5v4z";
     const string Thumb = "M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2.76a2 2 0 0 0 1.79 -1.11L12 2a3.13 3.13 0 0 1 3 3.88z";
     const string Sliders = "M3 17v2h6v-2zM3 5v2h10V5zM13 21v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zM21 13v-2H11v2zM15 9h2V7h4V5h-4V3h-2z";
     const string Cross = "M19 6.4L17.6 5 12 10.6 6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12z";
